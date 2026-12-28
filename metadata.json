@@ -1,0 +1,6 @@
+{
+  "name": "TrustMatePlus",
+  "description": "Kenyan adult marketplace connecting clients with independent companions for dinners, events, travel, cultural experiences, and social outings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

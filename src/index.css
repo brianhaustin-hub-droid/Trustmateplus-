@@ -1,0 +1,222 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+@import "leaflet.markercluster/dist/MarkerCluster.Default.css";
+
+@theme {
+  --color-ig-orange: #fcaf45;
+  --color-ig-warm: #f77737;
+  --color-ig-pink: #e1306c;
+  --color-ig-rose: #c13584;
+  --color-ig-purple: #833ab4;
+  --color-ig-deep-purple: #5b51d8;
+  --color-ig-surface: #fafafa;
+  --color-ig-border: #dbdbdb;
+  --color-ig-text: #262626;
+  --color-ig-muted: #737373;
+  --color-payment-green: #16864a;
+  --color-payment-green-hover: #126d3c;
+
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-editorial: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-ig-surface);
+    color: var(--color-ig-text);
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    min-height: 100vh;
+    background-color: #fafafa;
+    color: #262626;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    outline-color: #e1306c;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #c13584;
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.font-editorial {
+  font-family: var(--font-editorial);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature Instagram-inspired accent gradients (used sparingly) */
+.ig-gradient {
+  background: linear-gradient(
+    135deg,
+    #fcaf45 0%,
+    #f77737 24%,
+    #e1306c 52%,
+    #c13584 74%,
+    #833ab4 90%,
+    #5b51d8 100%
+  );
+}
+
+.ig-gradient-hover:hover {
+  filter: brightness(0.95);
+}
+
+.ig-text-gradient {
+  background: linear-gradient(120deg, #f77737 0%, #e1306c 45%, #833ab4 85%, #5b51d8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ig-ring {
+  background: linear-gradient(135deg, #fcaf45, #f77737, #e1306c, #c13584, #833ab4, #5b51d8);
+}
+
+/* Custom Leaflet Marker & Popup styling for crisp mobile-safe marketplace UI */
+.tmp-map-container {
+  z-index: 1;
+}
+
+.tmp-map-container .leaflet-popup-content-wrapper {
+  border-radius: 12px;
+  border: 1px solid #dbdbdb;
+  box-shadow: 0 10px 25px -8px rgba(38, 38, 38, 0.22);
+  padding: 0;
+  overflow: hidden;
+  max-width: min(292px, calc(100vw - 44px));
+}
+
+.tmp-map-container .leaflet-popup-content {
+  margin: 0;
+  width: min(286px, calc(100vw - 48px)) !important;
+  font-family: var(--font-sans);
+}
+
+.tmp-map-container .leaflet-popup-close-button {
+  color: #262626 !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-radius: 9999px;
+  width: 24px !important;
+  height: 24px !important;
+  top: 8px !important;
+  right: 8px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+.tmp-map-container .leaflet-control-attribution {
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.88) !important;
+  color: #262626;
+  padding: 2px 6px;
+}
+
+.tmp-marker-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 9999px;
+  padding: 2.5px;
+  background: linear-gradient(135deg, #fcaf45, #f77737, #e1306c, #c13584, #833ab4);
+  box-shadow: 0 4px 12px rgba(38, 38, 38, 0.28);
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+.tmp-marker-pin.is-active {
+  transform: scale(1.18);
+  background: linear-gradient(135deg, #5b51d8, #833ab4, #e1306c, #fcaf45);
+  box-shadow: 0 6px 18px rgba(225, 48, 108, 0.48);
+  z-index: 999 !important;
+}
+
+.tmp-marker-pin img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 9999px;
+  border: 2px solid #ffffff;
+  background: #ffffff;
+}
+
+.tmp-cluster-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #e1306c, #833ab4, #5b51d8);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+  font-family: var(--font-mono);
+  border: 3px solid #ffffff;
+  box-shadow: 0 4px 14px rgba(131, 58, 180, 0.35);
+}
+
+.tmp-user-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #5b51d8;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 6px rgba(91, 81, 216, 0.22);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
