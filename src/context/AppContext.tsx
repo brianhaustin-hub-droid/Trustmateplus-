@@ -10,6 +10,7 @@ import {
   ImageAsset,
   ListingStatus,
   LocationNode,
+  NotificationItem,
   MapTileConfig,
   MediaModerationStatus,
   MediaPublicationStatus,
@@ -48,11 +49,25 @@ import {
 } from '../services/authService';
 import { supabase } from '../services/supabase';
 import { deleteMedia } from '../services/mediaStorageService';
-import {
-  fetchPublishedProviderProfiles,
+import { fetchPublishedProviderProfiles,
   submitPublicProviderApplication,
   type PublicApplicationInput,
 } from '../services/providerOnboardingService';
+import {
+  createAdminCategory,
+  updateAdminCategory,
+  deleteAdminCategory,
+  reorderAdminCategories,
+  createAdminLocation,
+  updateAdminLocation,
+  deleteAdminLocation,
+  toggleAdminLocationActive,
+  mergeAdminLocations,
+  moveAdminLocationParent,
+  resolveAdminBoundaryReview,
+  importAdminLocations,
+  updateAdminPlatformSettings,
+} from '../services/adminService';
 import {
   buildDedupKey,
   mergeAndNormalizeLocations,
@@ -132,9 +147,10 @@ interface AppContextValue {
     venueNote: string;
     message: string;
     guestName?: string;
+    guestEmail?: string;
     guestPhone?: string;
-  }) => { ok: boolean; error?: string };
-  updateBookingStatus: (bookingId: string, status: BookingStatus) => void;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  updateBookingStatus: (bookingId: string, status: BookingStatus, reason?: string) => Promise<void>;
   submitReport: (params: { targetType: 'provider' | 'user'; targetId: string; targetName: string; reason: string; details: string }) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
@@ -155,9 +171,9 @@ interface AppContextValue {
   updateProviderAvailability: (providerId: string, date: string, status: 'available' | 'unavailable', timeSlots: string[]) => void;
 
   // Admin Categories CRUD
-  addCategory: (cat: Omit<Category, 'id' | 'slug' | 'createdAt'>) => Category;
-  updateCategory: (catId: string, updates: Partial<Category>) => void;
-  deleteCategory: (catId: string) => void;
+  addCategory: (cat: Omit<Category, 'id' | 'slug' | 'createdAt'>) => Promise<Category>;
+  updateCategory: (catId: string, updates: Partial<Category>) => Promise<void>;
+  deleteCategory: (catId: string) => Promise<void>;
   moveCategoryOrder: (catId: string, direction: 'up' | 'down') => void;
 
   // Admin Content / Settings
@@ -202,6 +218,7 @@ interface AppContextValue {
   resolveBoundaryReview: (locId: string, confirmedCountyId: string, evidenceNote?: string) => boolean;
   toggleLocationActive: (locId: string) => void;
   importLocations: (nodes: LocationNode[]) => number;
+  dryRunImportLocations: (nodes: LocationNode[]) => Promise<{ dryRun: boolean; created: number; updated: number; skipped: number; errors: string[]; total: number } | null>;
   updateMapTileConfig: (updates: Partial<MapTileConfig>) => void;
   updateBrandingSettings: (updates: Partial<BrandingSettings>) => void;
 }
@@ -253,10 +270,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveDatabase(db);
   }, [db]);
 
-  // Load published provider profiles created through the hosted backend so
-  // they appear in the marketplace, map and public profile pages.
+  // Load published provider profiles, categories and locations from the hosted
+  // backend so Supabase becomes the source of truth for shared marketplace data.
   useEffect(() => {
-    void refreshBackendProviders();
+    (async () => {
+      await refreshBackendCategories();
+      await refreshBackendLocations();
+      await refreshBackendSettings();
+      await refreshBackendProviders();
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -471,6 +493,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('info', 'Sign in unavailable', 'Provider and administrator accounts are created by an administrator.');
         return;
       }
+      const already = (db.savedProviderIdsByUser[currentUser.id] || []).includes(providerId);
+      if (supabase) {
+        if (already) {
+          void supabase.from('saved_providers').delete().eq('user_id', currentUser.id).eq('provider_id', providerId);
+        } else {
+          void supabase.from('saved_providers').insert({ user_id: currentUser.id, provider_id: providerId });
+        }
+      }
       setDb((prev) => {
         const list = prev.savedProviderIdsByUser[currentUser.id] || [];
         const exists = list.includes(providerId);
@@ -483,10 +513,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           },
         };
       });
-      const already = (db.savedProviderIdsByUser[currentUser.id] || []).includes(providerId);
       pushToast('success', already ? 'Removed from saved' : 'Saved provider');
     },
-    [currentUser, db.savedProviderIdsByUser, navigate, pushToast]
+    [currentUser, db.savedProviderIdsByUser, pushToast]
   );
 
   const toggleBlockProvider = useCallback(
@@ -494,6 +523,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) {
         pushToast('info', 'Sign in unavailable', 'Provider and administrator accounts are created by an administrator.');
         return;
+      }
+      const already = (db.blockedProviderIdsByUser[currentUser.id] || []).includes(providerId);
+      if (supabase) {
+        if (already) {
+          void supabase.from('blocked_providers').delete().eq('user_id', currentUser.id).eq('provider_id', providerId);
+        } else {
+          void supabase.from('blocked_providers').insert({ user_id: currentUser.id, provider_id: providerId });
+        }
       }
       setDb((prev) => {
         const list = prev.blockedProviderIdsByUser[currentUser.id] || [];
@@ -509,7 +546,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       pushToast('info', 'Listing hidden from your view', 'You can manage safety actions in your account settings.');
     },
-    [currentUser, pushToast]
+    [currentUser, db.blockedProviderIdsByUser, pushToast]
   );
 
   // Contact Unlock Payment (no fake unlock success without verified provider confirmation)
@@ -564,9 +601,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentUser, guestSessionId, db.providers, db.settings.contactUnlockFeeKes, pushToast]
   );
 
-  // Bookings (honestly unavailable until secure scheduling backend is configured)
+  const ensureGuestSessionToken = useCallback(async () => {
+    if (currentUser || !supabase) return null;
+    let token = window.localStorage.getItem('trustmateplus_guest_session_token');
+    if (token) return token;
+    const { data } = await supabase.functions.invoke('guest-session-create', { method: 'POST' });
+    token = data?.data?.guestSessionToken ?? null;
+    if (token) window.localStorage.setItem('trustmateplus_guest_session_token', token);
+    return token;
+  }, [currentUser]);
+
   const createBookingRequest = useCallback(
-    (params: {
+    async (params: {
       providerId: string;
       categoryId: string;
       date: string;
@@ -576,107 +622,97 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       venueNote: string;
       message: string;
       guestName?: string;
+      guestEmail?: string;
       guestPhone?: string;
-    }) => {
-      if (!BOOKING_BACKEND_CONFIGURED) {
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!BOOKING_BACKEND_CONFIGURED || !supabase) {
         pushToast('info', 'Booking unavailable', BOOKING_UNAVAILABLE_MESSAGE);
         return { ok: false, error: BOOKING_UNAVAILABLE_MESSAGE };
       }
       const provider = db.providers.find((p) => p.id === params.providerId);
       if (!provider) return { ok: false, error: 'Provider not found.' };
-      const actorId = currentUser ? currentUser.id : guestSessionId;
-      const actorName = currentUser
-        ? currentUser.displayName
-        : (params.guestName?.trim() || 'Guest');
-      const now = new Date().toISOString();
-      const totalAmountKes = provider.hourlyRateKes * Math.max(1, params.durationHours);
-      const contactSuffix = !currentUser && params.guestPhone?.trim()
-        ? ` (Guest contact: ${params.guestPhone.trim()})`
-        : '';
 
+      const guestToken = await ensureGuestSessionToken();
+      const headers: Record<string, string> = {};
+      if (guestToken) headers['x-guest-session'] = guestToken;
+
+      const { data, error } = await supabase.functions.invoke('bookings-create', {
+        body: {
+          providerId: params.providerId,
+          categoryId: params.categoryId,
+          date: params.date,
+          timeSlot: params.timeSlot,
+          durationHours: params.durationHours,
+          city: params.city,
+          venueNote: params.venueNote,
+          message: params.message,
+          guestName: params.guestName,
+          guestEmail: params.guestEmail,
+          guestPhone: params.guestPhone,
+        },
+        headers,
+      });
+
+      if (error || !data?.ok) {
+        const msg = data?.error?.message || 'Could not submit booking request.';
+        pushToast('error', 'Booking failed', msg);
+        return { ok: false, error: msg };
+      }
+
+      const row = data.data;
       const booking: Booking = {
-        id: generateId('bk'),
-        customerId: actorId,
-        customerName: actorName,
-        providerId: provider.id,
+        id: row.id,
+        customerId: row.customer_user_id || row.guest_session_id || '',
+        customerName: row.customer_name || (currentUser?.displayName ?? params.guestName ?? 'Guest'),
+        providerId: row.provider_id,
         providerName: provider.displayName,
-        categoryId: params.categoryId,
-        date: params.date,
-        timeSlot: params.timeSlot,
-        durationHours: params.durationHours,
-        city: params.city,
-        venueNote: params.venueNote.trim(),
-        message: `${params.message.trim()}${contactSuffix}`.trim(),
-        totalAmountKes,
-        status: 'pending',
-        createdAt: now,
-        updatedAt: now,
-        isDemo: true,
+        categoryId: row.category_id || params.categoryId,
+        date: row.requested_date,
+        timeSlot: row.requested_time_slot,
+        durationHours: Number(row.duration_hours) || params.durationHours,
+        city: row.city || params.city,
+        venueNote: row.venue_note || params.venueNote,
+        message: row.message || params.message,
+        totalAmountKes: Number(row.total_amount_minor || 0) / 100,
+        status: row.status || 'pending',
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        isDemo: false,
       };
-
-      const txn: PaymentTransaction = {
-        id: generateId('txn'),
-        userId: actorId,
-        userName: actorName,
-        providerId: provider.id,
-        providerName: provider.displayName,
-        type: 'booking_demo',
-        amountKes: totalAmountKes,
-        provider: 'paystack_mpesa_demo',
-        reference: `TMP-BKG-${Math.floor(10000 + Math.random() * 89999)}`,
-        status: 'pending',
-        description: `Demo booking estimate (${params.durationHours}h) — ${provider.displayName}`,
-        createdAt: now,
-        isDemo: true,
-      };
-
-      setDb((prev) => ({
-        ...prev,
-        bookings: [booking, ...prev.bookings],
-        transactions: [txn, ...prev.transactions],
-        notifications: [
-          ...(currentUser
-            ? [
-                {
-                  id: generateId('notif'),
-                  userId: currentUser.id,
-                  title: `Booking request sent to ${provider.displayName}`,
-                  message: `Requested for ${params.date} (${params.timeSlot}). Demo status: pending confirmation.`,
-                  read: false,
-                  createdAt: now,
-                },
-              ]
-            : []),
-          ...(provider.ownerUserId
-            ? [
-                {
-                  id: generateId('notif'),
-                  userId: provider.ownerUserId,
-                  title: `New booking request from ${actorName}`,
-                  message: `${params.date} · ${params.timeSlot} in ${params.city}`,
-                  read: false,
-                  createdAt: now,
-                },
-              ]
-            : []),
-          ...prev.notifications,
-        ],
-      }));
-
-      pushToast('success', 'Booking request submitted', `Sent to ${provider.displayName} (demo mode).`);
+      setDb((prev) => ({ ...prev, bookings: [booking, ...prev.bookings] }));
+      pushToast('success', 'Booking request submitted', `Sent to ${provider.displayName}.`);
       return { ok: true };
     },
-    [currentUser, guestSessionId, db.providers, pushToast]
+    [currentUser, db.providers, pushToast, ensureGuestSessionToken]
   );
 
   const updateBookingStatus = useCallback(
-    (bookingId: string, status: BookingStatus) => {
-      setDb((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId ? { ...b, status, updatedAt: new Date().toISOString() } : b
-        ),
-      }));
+    async (bookingId: string, status: BookingStatus, reason?: string) => {
+      if (supabase) {
+        const { data, error } = await supabase.functions.invoke('bookings-update', {
+          body: { bookingId, status, cancellationReason: reason },
+        });
+        if (error || !data?.ok) {
+          pushToast('error', 'Booking update failed', data?.error?.message || 'Could not update booking.');
+          return;
+        }
+        const row = data.data;
+        setDb((prev) => ({
+          ...prev,
+          bookings: prev.bookings.map((b) =>
+            b.id === bookingId
+              ? { ...b, status: row.status || status, updatedAt: row.updated_at || new Date().toISOString() }
+              : b
+          ),
+        }));
+      } else {
+        setDb((prev) => ({
+          ...prev,
+          bookings: prev.bookings.map((b) =>
+            b.id === bookingId ? { ...b, status, updatedAt: new Date().toISOString() } : b
+          ),
+        }));
+      }
       pushToast('success', 'Booking updated', `Status changed to ${status}.`);
     },
     [pushToast]
@@ -696,20 +732,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAt: new Date().toISOString(),
       };
       setDb((prev) => ({ ...prev, reports: [report, ...prev.reports] }));
-      pushToast('success', 'Safety report recorded', 'Administrators can review this demo report in the Admin Portal.');
+      if (supabase) {
+        (async () => {
+          const guestToken = await ensureGuestSessionToken();
+          const headers: Record<string, string> = {};
+          if (guestToken) headers['x-guest-session'] = guestToken;
+          await supabase.functions.invoke('safety-report-submit', {
+            body: {
+              targetType: params.targetType,
+              targetId: params.targetId,
+              targetName: params.targetName,
+              reason: params.reason,
+              details: params.details,
+            },
+            headers,
+          });
+        })();
+      }
+      pushToast('success', 'Safety report recorded', 'Administrators can review this report in the Admin Portal.');
     },
-    [currentUser, pushToast]
+    [currentUser, pushToast, ensureGuestSessionToken]
   );
 
   const markNotificationRead = useCallback((id: string) => {
+    if (supabase && currentUser) {
+      void supabase.from('notifications').update({ read: true }).eq('id', id).eq('user_id', currentUser.id);
+    }
     setDb((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
     }));
-  }, []);
+  }, [currentUser]);
 
   const markAllNotificationsRead = useCallback(() => {
     if (!currentUser) return;
+    if (supabase) {
+      void supabase.from('notifications').update({ read: true }).eq('user_id', currentUser.id).eq('read', false);
+    }
     setDb((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => (n.userId === currentUser.id ? { ...n, read: true } : n)),
@@ -742,6 +801,269 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ...prev, providers: [...list, ...localKept] };
     });
   }, [db.categories]);
+
+  const refreshBackendCategories = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .select('*')
+        .order('display_order', { ascending: true });
+      if (error || !data) return;
+      const mapped: Category[] = data.map((row: any) => ({
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        description: row.description || '',
+        imageUrl: row.image_url || undefined,
+        iconKey: (row.icon_key || 'sparkles') as Category['iconKey'],
+        isActive: Boolean(row.is_active),
+        displayOrder: Number(row.display_order) || 0,
+        createdAt: row.created_at,
+      }));
+      if (mapped.length === 0) return;
+      setDb((prev) => ({ ...prev, categories: mapped }));
+    } catch {
+      // Keep local seed categories as fallback.
+    }
+  }, []);
+
+  const refreshBackendLocations = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      // Load in pages to avoid response size limits; preserve all 914 records.
+      let all: any[] = [];
+      let from = 0;
+      const pageSize = 1000;
+      while (true) {
+        const { data, error } = await supabase
+          .from('locations')
+          .select('*')
+          .range(from, from + pageSize - 1);
+        if (error || !data) break;
+        all = all.concat(data);
+        if (data.length < pageSize) break;
+        from += pageSize;
+      }
+      if (all.length === 0) return;
+      const mapped: LocationNode[] = all.map((row: any) => ({
+        id: row.id,
+        parentId: row.parent_id,
+        countyId: row.county_id,
+        name: row.name,
+        country: row.country || 'Kenya',
+        county: row.county,
+        town: row.town || '',
+        neighbourhood: row.neighbourhood || '',
+        level: row.level,
+        locationType: row.location_type || undefined,
+        alternateNames: Array.isArray(row.alternate_names) ? row.alternate_names : [],
+        latitude: row.latitude,
+        longitude: row.longitude,
+        coordinateSource: row.coordinate_source || 'unset',
+        sourceClassification: row.source_classification || undefined,
+        reviewStatus: row.review_status || 'approved',
+        boundaryReview: row.boundary_review || undefined,
+        approximateLocation: row.approximate_location !== false,
+        description: row.description || undefined,
+        mapVisible: row.map_visible !== false,
+        publicDisplay: row.public_display !== false,
+        isActive: row.is_active !== false,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }));
+      setDb((prev) => ({ ...prev, locations: mapped }));
+    } catch {
+      // Keep local seed locations as fallback.
+    }
+  }, []);
+
+  const refreshBackendSettings = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const { data, error } = await supabase
+        .from('platform_settings')
+        .select('*')
+        .eq('id', true)
+        .maybeSingle();
+      if (error || !data) return;
+      setDb((prev) => ({
+        ...prev,
+        content: { ...prev.content, ...(data.site_content || {}) },
+        settings: {
+          ...prev.settings,
+          platformName: data.platform_name ?? prev.settings.platformName,
+          tagline: data.tagline ?? prev.settings.tagline,
+          contactUnlockFeeKes: data.contact_unlock_fee_kes ?? prev.settings.contactUnlockFeeKes,
+          requireIdentityVerificationForBadge:
+            data.require_identity_verification_for_badge ?? prev.settings.requireIdentityVerificationForBadge,
+          autoApproveProviders: data.auto_approve_providers ?? prev.settings.autoApproveProviders,
+          enableNewApplications: data.enable_new_applications ?? prev.settings.enableNewApplications,
+          enablePublicRegistration: data.enable_public_registration ?? prev.settings.enablePublicRegistration,
+          emailNotificationsEnabled: data.email_notifications_enabled ?? prev.settings.emailNotificationsEnabled,
+          safetyAlertNotificationsEnabled:
+            data.safety_alert_notifications_enabled ?? prev.settings.safetyAlertNotificationsEnabled,
+          supportEmail: data.support_email ?? prev.settings.supportEmail,
+          paymentProviderLabel: data.payment_provider_label ?? prev.settings.paymentProviderLabel,
+        },
+        mapTileConfig: { ...prev.mapTileConfig, ...(data.map_tile_config || {}) },
+        brandingSettings: {
+          ...prev.brandingSettings,
+          ...(data.branding_settings || {}),
+          updatedAt: data.updated_at || prev.brandingSettings.updatedAt,
+        },
+        storageSettings: { ...prev.storageSettings, ...(data.storage_settings || {}) },
+      }));
+    } catch {
+      // Keep local settings as fallback.
+    }
+  }, []);
+
+  // ---- Phase 3: bookings, notifications, saved/blocked lists from Supabase ----
+  const refreshBackendBookings = useCallback(async () => {
+    if (!supabase || !currentUser) return;
+    try {
+      const { data, error } = await supabase
+        .from('bookings')
+        .select('*, provider_profiles(display_name)')
+        .order('created_at', { ascending: false });
+      if (error || !data) return;
+      const mapped: Booking[] = data.map((row: any) => ({
+        id: row.id,
+        customerId: row.customer_user_id || row.guest_session_id || '',
+        customerName: row.customer_name || '',
+        providerId: row.provider_id,
+        providerName: row.provider_profiles?.display_name || db.providers.find((p) => p.id === row.provider_id)?.displayName || '',
+        categoryId: row.category_id || '',
+        date: row.requested_date,
+        timeSlot: row.requested_time_slot,
+        durationHours: Number(row.duration_hours) || 1,
+        city: row.city || '',
+        venueNote: row.venue_note || '',
+        message: row.message || '',
+        totalAmountKes: Number(row.total_amount_minor || 0) / 100,
+        status: row.status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        isDemo: false,
+      }));
+      setDb((prev) => {
+        const localGuest = prev.bookings.filter((b) => b.isDemo && !mapped.some((m) => m.id === b.id));
+        return { ...prev, bookings: [...mapped, ...localGuest] };
+      });
+    } catch {
+      // Keep local bookings as fallback.
+    }
+  }, [currentUser, db.providers]);
+
+  const refreshBackendNotifications = useCallback(async () => {
+    if (!supabase || !currentUser) return;
+    try {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error || !data) return;
+      const mapped: NotificationItem[] = data.map((row: any) => ({
+        id: row.id,
+        userId: row.user_id,
+        title: row.title,
+        message: row.message,
+        read: Boolean(row.read),
+        createdAt: row.created_at,
+        link: row.link || undefined,
+      }));
+      setDb((prev) => ({ ...prev, notifications: mapped }));
+    } catch {
+      // Keep local notifications as fallback.
+    }
+  }, [currentUser]);
+
+  const refreshBackendSavedBlocked = useCallback(async () => {
+    if (!supabase || !currentUser) return;
+    try {
+      const [{ data: saved }, { data: blocked }] = await Promise.all([
+        supabase.from('saved_providers').select('provider_id').eq('user_id', currentUser.id),
+        supabase.from('blocked_providers').select('provider_id').eq('user_id', currentUser.id),
+      ]);
+      setDb((prev) => ({
+        ...prev,
+        savedProviderIdsByUser: {
+          ...prev.savedProviderIdsByUser,
+          [currentUser.id]: (saved || []).map((r: any) => r.provider_id),
+        },
+        blockedProviderIdsByUser: {
+          ...prev.blockedProviderIdsByUser,
+          [currentUser.id]: (blocked || []).map((r: any) => r.provider_id),
+        },
+      }));
+    } catch {
+      // Keep local lists as fallback.
+    }
+  }, [currentUser]);
+
+  const refreshBackendReports = useCallback(async () => {
+    if (!supabase || currentUser?.role !== 'admin') return;
+    try {
+      const { data, error } = await supabase
+        .from('safety_reports')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error || !data) return;
+      const mapped: ReportRecord[] = data.map((row: any) => ({
+        id: row.id,
+        reporterUserId: row.reporter_user_id || undefined,
+        targetType: row.target_type,
+        targetId: row.target_id,
+        targetName: row.target_name || '',
+        reason: row.reason,
+        details: row.details || '',
+        status: row.status === 'reviewed' ? 'reviewed' : 'open',
+        createdAt: row.created_at,
+      }));
+      setDb((prev) => ({ ...prev, reports: mapped }));
+    } catch {
+      // Keep local reports as fallback.
+    }
+  }, [currentUser]);
+
+  const refreshBackendPayments = useCallback(async () => {
+    if (!supabase || currentUser?.role !== 'admin') return;
+    try {
+      const { data, error } = await supabase
+        .from('payments')
+        .select('*, provider_profiles(display_name)')
+        .order('created_at', { ascending: false });
+      if (error || !data) return;
+      const mapped: PaymentTransaction[] = data.map((row: any) => ({
+        id: row.id,
+        userId: row.user_id || row.guest_session_id || '',
+        userName: row.guest_email || '',
+        providerId: row.provider_id || '',
+        providerName: row.provider_profiles?.display_name || '',
+        type: row.payment_type === 'booking' ? 'booking_demo' : 'contact_unlock',
+        amountKes: Number(row.amount_minor || 0) / 100,
+        provider: 'paystack_mpesa_demo',
+        reference: row.reference,
+        status: row.status === 'successful' ? 'completed' : row.status === 'failed' ? 'failed' : 'pending',
+        description: row.description || '',
+        createdAt: row.created_at,
+        isDemo: false,
+      }));
+      setDb((prev) => ({ ...prev, transactions: mapped }));
+    } catch {
+      // Keep local transactions as fallback.
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    void refreshBackendBookings();
+    void refreshBackendNotifications();
+    void refreshBackendSavedBlocked();
+    void refreshBackendReports();
+    void refreshBackendPayments();
+  }, [currentUser]);
 
   const reviewApplication = useCallback(
     (appId: string, status: ApplicationStatus, adminNotes?: string) => {
@@ -932,7 +1254,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Admin Category CRUD
   const addCategory = useCallback(
-    (cat: Omit<Category, 'id' | 'slug' | 'createdAt'>) => {
+    async (cat: Omit<Category, 'id' | 'slug' | 'createdAt'>) => {
+      // Persist to Supabase when an administrator is signed in.
+      if (supabase && currentUser?.role === 'admin') {
+        const res = await createAdminCategory({
+          name: cat.name,
+          description: cat.description,
+          iconKey: cat.iconKey,
+          imageUrl: cat.imageUrl || null,
+          isActive: cat.isActive,
+          displayOrder: cat.displayOrder,
+        });
+        if (res.ok) {
+          const row = res.data;
+          const created: Category = {
+            id: row.id,
+            name: row.name,
+            slug: row.slug,
+            description: row.description || '',
+            imageUrl: row.image_url || undefined,
+            iconKey: (row.icon_key || 'sparkles') as Category['iconKey'],
+            isActive: Boolean(row.is_active),
+            displayOrder: Number(row.display_order) || 0,
+            createdAt: row.created_at,
+          };
+          setDb((prev) => ({ ...prev, categories: [...prev.categories, created] }));
+          pushToast('success', 'Category added', `"${created.name}" is now available across the marketplace and forms.`);
+          return created;
+        }
+        pushToast('error', 'Category not saved', res.error.message);
+      }
       const created: Category = {
         ...cat,
         id: generateId('cat'),
@@ -943,11 +1294,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushToast('success', 'Category added', `"${created.name}" is now available across the marketplace and forms.`);
       return created;
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const updateCategory = useCallback(
-    (catId: string, updates: Partial<Category>) => {
+    async (catId: string, updates: Partial<Category>) => {
+      if (supabase && currentUser?.role === 'admin' && /^[0-9a-f-]{36}$/i.test(catId)) {
+        await updateAdminCategory({
+          categoryId: catId,
+          updates: {
+            name: updates.name,
+            description: updates.description,
+            iconKey: updates.iconKey,
+            imageUrl: updates.imageUrl === undefined ? undefined : (updates.imageUrl || null),
+            isActive: updates.isActive,
+            displayOrder: updates.displayOrder,
+            slug: updates.slug,
+          },
+        });
+      }
       setDb((prev) => ({
         ...prev,
         categories: prev.categories.map((c) =>
@@ -962,11 +1327,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
       pushToast('success', 'Category updated');
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const deleteCategory = useCallback(
-    (catId: string) => {
+    async (catId: string) => {
+      if (supabase && currentUser?.role === 'admin' && /^[0-9a-f-]{36}$/i.test(catId)) {
+        await deleteAdminCategory(catId);
+      }
       setDb((prev) => ({
         ...prev,
         categories: prev.categories.filter((c) => c.id !== catId),
@@ -977,7 +1345,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
       pushToast('info', 'Category deleted');
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const moveCategoryOrder = useCallback((catId: string, direction: 'up' | 'down') => {
@@ -991,36 +1359,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sorted[index] = sorted[swapWith];
       sorted[swapWith] = temp;
       const reindexed = sorted.map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
+      if (supabase && currentUser?.role === 'admin') {
+        void reorderAdminCategories(reindexed.map((c) => c.id).filter((id) => /^[0-9a-f-]{36}$/i.test(id)));
+      }
       return { ...prev, categories: reindexed };
     });
-  }, []);
+  }, [currentUser]);
 
   // Admin Content / Settings
   const updateContent = useCallback(
     (updates: Partial<SiteContent>) => {
       setDb((prev) => ({ ...prev, content: { ...prev.content, ...updates } }));
+      if (supabase && currentUser?.role === 'admin') {
+        void updateAdminPlatformSettings({ site_content: { ...db.content, ...updates } });
+      }
       pushToast('success', 'Marketplace content updated', 'Changes are live on public pages.');
     },
-    [pushToast]
+    [pushToast, currentUser, db.content]
   );
 
   const updateSettings = useCallback(
     (updates: Partial<PlatformSettings>) => {
+      const next = { ...db.settings, ...updates };
       setDb((prev) => ({ ...prev, settings: { ...prev.settings, ...updates } }));
+      if (supabase && currentUser?.role === 'admin') {
+        void updateAdminPlatformSettings({
+          platform_name: next.platformName,
+          tagline: next.tagline,
+          contact_unlock_fee_kes: next.contactUnlockFeeKes,
+          require_identity_verification_for_badge: next.requireIdentityVerificationForBadge,
+          auto_approve_providers: next.autoApproveProviders,
+          enable_new_applications: next.enableNewApplications,
+          enable_public_registration: next.enablePublicRegistration,
+          email_notifications_enabled: next.emailNotificationsEnabled,
+          safety_alert_notifications_enabled: next.safetyAlertNotificationsEnabled,
+          support_email: next.supportEmail,
+          payment_provider_label: next.paymentProviderLabel,
+        });
+      }
       pushToast('success', 'Platform settings saved');
     },
-    [pushToast]
+    [pushToast, currentUser, db.settings]
   );
 
   const resolveReport = useCallback(
     (reportId: string) => {
+      if (supabase && currentUser?.role === 'admin') {
+        void supabase
+          .from('safety_reports')
+          .update({ status: 'reviewed', reviewed_by: currentUser.id, reviewed_at: new Date().toISOString() })
+          .eq('id', reportId);
+      }
       setDb((prev) => ({
         ...prev,
         reports: prev.reports.map((r) => (r.id === reportId ? { ...r, status: 'reviewed' } : r)),
       }));
       pushToast('success', 'Report marked as reviewed');
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const resetAllDemoData = useCallback(() => {
@@ -1383,13 +1779,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateStorageSettings = useCallback(
     (updates: Partial<StorageSettings>) => {
+      const next = { ...db.storageSettings, ...updates };
       setDb((prev) => ({
         ...prev,
         storageSettings: { ...prev.storageSettings, ...updates },
       }));
+      if (supabase && currentUser?.role === 'admin') {
+        void updateAdminPlatformSettings({ storage_settings: next });
+      }
       pushToast('success', 'Storage configuration updated');
     },
-    [pushToast]
+    [pushToast, currentUser, db.storageSettings]
   );
 
   // Sync dynamic favicon whenever branding settings change
@@ -1426,6 +1826,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           `${normalized.name} is already listed under ${normalized.county}. Edit or merge it instead.`
         );
       } else {
+        if (supabase && currentUser?.role === 'admin') {
+          void createAdminLocation({
+            id: normalized.id,
+            parentId: normalized.parentId,
+            countyId: normalized.countyId,
+            name: normalized.name,
+            country: normalized.country,
+            county: normalized.county,
+            town: normalized.town,
+            neighbourhood: normalized.neighbourhood,
+            level: normalized.level,
+            locationType: normalized.locationType,
+            alternateNames: normalized.alternateNames,
+            latitude: normalized.latitude,
+            longitude: normalized.longitude,
+            coordinateSource: normalized.coordinateSource,
+            sourceClassification: normalized.sourceClassification,
+            reviewStatus: normalized.reviewStatus,
+            boundaryReview: normalized.boundaryReview,
+            approximateLocation: normalized.approximateLocation,
+            description: normalized.description,
+            mapVisible: normalized.mapVisible,
+            publicDisplay: normalized.publicDisplay,
+            isActive: normalized.isActive,
+          });
+        }
         pushToast(
           'success',
           'Location added',
@@ -1434,12 +1860,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return finalNode;
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const updateLocation = useCallback(
     (locId: string, updates: Partial<LocationNode>) => {
       const now = new Date().toISOString();
+      if (supabase && currentUser?.role === 'admin') {
+        void updateAdminLocation(locId, updates as Record<string, unknown>);
+      }
       setDb((prev) => {
         const target = prev.locations.find((l) => l.id === locId);
         if (!target) return prev;
@@ -1500,11 +1929,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       pushToast('success', 'Location updated');
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const deleteLocation = useCallback(
     (locId: string, reassignToId?: string) => {
+      if (supabase && currentUser?.role === 'admin') {
+        void deleteAdminLocation(locId);
+      }
       setDb((prev) => {
         const target = prev.locations.find((l) => l.id === locId);
         if (!target) return prev;
@@ -1573,12 +2005,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reassignToId ? 'Child records and providers were reassigned.' : 'Provider text labels were preserved.'
       );
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const mergeLocations = useCallback(
     (sourceId: string, targetId: string): boolean => {
       if (!sourceId || !targetId || sourceId === targetId) return false;
+      if (supabase && currentUser?.role === 'admin') {
+        void mergeAdminLocations(sourceId, targetId);
+      }
       let ok = false;
       setDb((prev) => {
         const source = prev.locations.find((l) => l.id === sourceId);
@@ -1663,11 +2098,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return ok;
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const moveLocationParent = useCallback(
     (locId: string, newParentId: string): boolean => {
+      if (supabase && currentUser?.role === 'admin') {
+        void moveAdminLocationParent(locId, newParentId);
+      }
       let ok = false;
       setDb((prev) => {
         const target = prev.locations.find((l) => l.id === locId);
@@ -1725,11 +2163,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return ok;
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const resolveBoundaryReview = useCallback(
     (locId: string, confirmedCountyId: string, evidenceNote?: string): boolean => {
+      if (supabase && currentUser?.role === 'admin') {
+        void resolveAdminBoundaryReview(locId, confirmedCountyId, evidenceNote);
+      }
       let ok = false;
       setDb((prev) => {
         const target = prev.locations.find((l) => l.id === locId);
@@ -1779,21 +2220,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return ok;
     },
-    [pushToast]
+    [pushToast, currentUser]
   );
 
   const toggleLocationActive = useCallback((locId: string) => {
+    if (supabase && currentUser?.role === 'admin') {
+      void toggleAdminLocationActive(locId);
+    }
     setDb((prev) => ({
       ...prev,
       locations: prev.locations.map((l) =>
         l.id === locId ? { ...l, isActive: !l.isActive, updatedAt: new Date().toISOString() } : l
       ),
     }));
-  }, []);
+  }, [currentUser]);
 
   const importLocations = useCallback(
     (nodes: LocationNode[]): number => {
       if (nodes.length === 0) return 0;
+      if (supabase && currentUser?.role === 'admin') {
+        void importAdminLocations(nodes as unknown[], false);
+      }
       let addedCount = 0;
       let dupCount = 0;
       setDb((prev) => {
@@ -1809,33 +2256,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return addedCount;
     },
-    [pushToast]
+    [pushToast, currentUser]
+  );
+
+  const dryRunImportLocations = useCallback(
+    async (nodes: LocationNode[]) => {
+      if (!supabase || currentUser?.role !== 'admin') return null;
+      const res = await importAdminLocations(nodes as unknown[], true);
+      return res.ok ? res.data : null;
+    },
+    [currentUser]
   );
 
   const updateMapTileConfig = useCallback(
     (updates: Partial<MapTileConfig>) => {
+      const next = { ...db.mapTileConfig, ...updates };
       setDb((prev) => ({
         ...prev,
         mapTileConfig: { ...prev.mapTileConfig, ...updates },
       }));
+      if (supabase && currentUser?.role === 'admin') {
+        void updateAdminPlatformSettings({ map_tile_config: next });
+      }
       pushToast('success', 'Map tile provider updated');
     },
-    [pushToast]
+    [pushToast, currentUser, db.mapTileConfig]
   );
 
   const updateBrandingSettings = useCallback(
     (updates: Partial<BrandingSettings>) => {
+      const now = new Date().toISOString();
+      const next = { ...db.brandingSettings, ...updates, updatedAt: now };
       setDb((prev) => ({
         ...prev,
         brandingSettings: {
           ...prev.brandingSettings,
           ...updates,
-          updatedAt: new Date().toISOString(),
+          updatedAt: now,
         },
       }));
+      if (supabase && currentUser?.role === 'admin') {
+        void updateAdminPlatformSettings({ branding_settings: next });
+      }
       pushToast('success', 'Branding settings updated');
     },
-    [pushToast]
+    [pushToast, currentUser, db.brandingSettings]
   );
 
   return (
@@ -1924,6 +2389,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resolveBoundaryReview,
         toggleLocationActive,
         importLocations,
+        dryRunImportLocations,
         updateMapTileConfig,
         updateBrandingSettings,
       }}

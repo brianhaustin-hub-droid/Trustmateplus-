@@ -5,6 +5,7 @@
 import { preflight } from '../_shared/cors.ts';
 import { errorResponse, hasEnv, json, notConfigured } from '../_shared/http.ts';
 import { adminClient, requireAdmin, writeAuditLog } from '../_shared/supabase.ts';
+import { getR2Config, bucketName, buildObjectKey, copyObject, deleteObject } from '../_shared/r2.ts';
 
 Deno.serve(async (request) => {
   const pre = preflight(request);
@@ -28,7 +29,7 @@ Deno.serve(async (request) => {
 
   const { data: asset } = await admin
     .from('media_assets')
-    .select('id, kind, bucket, object_key, lifecycle_status, rights_confirmed, consent_confirmed')
+    .select('id, provider_id, kind, bucket, object_key, file_extension, lifecycle_status, rights_confirmed, consent_confirmed')
     .eq('id', body.assetId)
     .maybeSingle();
   if (!asset) return errorResponse(request, 404, 'NOT_FOUND', 'Media asset not found.');
@@ -41,24 +42,42 @@ Deno.serve(async (request) => {
       .update({ lifecycle_status: 'approved', reviewed_by: caller.user.id, reviewed_at: now })
       .eq('id', asset.id);
   } else if (body.action === 'reject') {
+    if (asset.bucket === 'public') {
+      try {
+        const cfg = getR2Config();
+        await deleteObject(cfg, bucketName(cfg, 'public'), asset.object_key);
+      } catch {
+        // Keep metadata update even if object deletion fails; log via audit below.
+      }
+    }
     await admin
       .from('media_assets')
       .update({
         lifecycle_status: 'rejected',
         publication_status: 'unpublished',
         bucket: 'private',
+        object_key: asset.original_object_key || asset.object_key,
         rejection_reason: body.reason ?? 'Rejected by administrator.',
         reviewed_by: caller.user.id,
         reviewed_at: now,
       })
       .eq('id', asset.id);
   } else if (body.action === 'archive') {
+    if (asset.bucket === 'public') {
+      try {
+        const cfg = getR2Config();
+        await deleteObject(cfg, bucketName(cfg, 'public'), asset.object_key);
+      } catch {
+        // Keep metadata update even if object deletion fails.
+      }
+    }
     await admin
       .from('media_assets')
       .update({
         lifecycle_status: 'archived',
         publication_status: 'unpublished',
         bucket: 'private',
+        object_key: asset.original_object_key || asset.object_key,
         archived_at: now,
       })
       .eq('id', asset.id);
@@ -69,11 +88,33 @@ Deno.serve(async (request) => {
     if (asset.kind === 'video' && (!asset.rights_confirmed || !asset.consent_confirmed)) {
       return errorResponse(request, 409, 'CONSENT_REQUIRED', 'Rights and provider consent are required before publishing video.');
     }
-    // TODO(connect R2): copy private object to public bucket at
-    // public/providers/{providerId}/... and update `bucket`/`object_key`.
-    // Until then, do not mark media as public.
     if (asset.bucket !== 'public') {
-      return errorResponse(request, 501, 'R2_COPY_NOT_IMPLEMENTED', 'Copying approved media to the public R2 bucket is not wired yet.');
+      const cfg = getR2Config();
+      const privateBucket = bucketName(cfg, 'private');
+      const publicBucket = bucketName(cfg, 'public');
+      const publicObjectKey = buildObjectKey({
+        tier: 'public',
+        kind: asset.kind as 'image' | 'video',
+        providerId: asset.provider_id,
+        assetId: asset.id,
+        extension: asset.file_extension,
+        purpose: asset.kind === 'video' ? 'video' : 'gallery',
+      });
+      const copyRes = await copyObject(cfg, privateBucket, asset.object_key, publicBucket, publicObjectKey);
+      if (!copyRes.ok) {
+        const text = await copyRes.text();
+        return errorResponse(request, 502, 'R2_COPY_FAILED', text || 'Could not copy media to the public bucket.');
+      }
+      await admin
+        .from('media_assets')
+        .update({
+          bucket: 'public',
+          object_key: publicObjectKey,
+          original_object_key: asset.object_key,
+        })
+        .eq('id', asset.id);
+      asset.bucket = 'public';
+      asset.object_key = publicObjectKey;
     }
     await admin
       .from('media_assets')

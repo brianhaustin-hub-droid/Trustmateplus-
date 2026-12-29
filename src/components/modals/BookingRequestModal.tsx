@@ -38,6 +38,7 @@ export const BookingRequestModal: React.FC = () => {
   const [venueNote, setVenueNote] = useState('');
   const [message, setMessage] = useState('');
   const [guestName, setGuestName] = useState('');
+  const [guestEmail, setGuestEmail] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [error, setError] = useState('');
@@ -58,7 +59,7 @@ export const BookingRequestModal: React.FC = () => {
 
   const estimatedTotal = provider.hourlyRateKes * Math.max(1, durationHours);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!date) {
       setError('Please choose a preferred date.');
@@ -72,7 +73,7 @@ export const BookingRequestModal: React.FC = () => {
       setError('Please confirm the non-sexual conduct and public venue agreement.');
       return;
     }
-    const res = createBookingRequest({
+    const res = await createBookingRequest({
       providerId: provider.id,
       categoryId: categoryId || activeCategories[0]?.id || '',
       date,
@@ -82,6 +83,7 @@ export const BookingRequestModal: React.FC = () => {
       venueNote,
       message,
       guestName: currentUser ? undefined : guestName,
+      guestEmail: currentUser ? undefined : guestEmail,
       guestPhone: currentUser ? undefined : guestPhone,
     });
     if (!res.ok) {
@@ -91,6 +93,7 @@ export const BookingRequestModal: React.FC = () => {
     setVenueNote('');
     setMessage('');
     setGuestName('');
+    setGuestEmail('');
     setGuestPhone('');
     closeBookingModal();
   };
@@ -157,6 +160,19 @@ export const BookingRequestModal: React.FC = () => {
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
                     placeholder="Guest Client"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bk-guest-email" className="block text-xs font-semibold text-[#262626] mb-1">
+                    Email (required for guest booking)
+                  </label>
+                  <input
+                    id="bk-guest-email"
+                    type="email"
+                    value={guestEmail}
+                    onChange={(e) => setGuestEmail(e.target.value)}
+                    placeholder="you@example.com"
                     className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
                   />
                 </div>

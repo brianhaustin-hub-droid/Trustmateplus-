@@ -3,7 +3,8 @@
 // from this endpoint; guests use their booking reference through support.
 import { preflight } from '../_shared/cors.ts';
 import { errorResponse, hasEnv, json, notConfigured } from '../_shared/http.ts';
-import { adminClient, requireUser } from '../_shared/supabase.ts';
+import { adminClient, requireUser, writeAuditLog } from '../_shared/supabase.ts';
+import { clientIp } from '../_shared/http.ts';
 
 Deno.serve(async (request) => {
   const pre = preflight(request);
@@ -48,6 +49,13 @@ Deno.serve(async (request) => {
   if (isCustomer && !isAdmin && body.status !== 'cancelled') {
     return errorResponse(request, 403, 'FORBIDDEN', 'Customers can only cancel their own booking.');
   }
+  if (isProvider && !isAdmin && !['accepted', 'declined', 'completed', 'cancelled'].includes(body.status)) {
+    return errorResponse(request, 403, 'FORBIDDEN', 'Providers cannot set that booking status.');
+  }
+  // Validate sensible transitions: once completed/cancelled/declined, no further changes.
+  if (['completed', 'cancelled', 'declined'].includes(booking.status) && booking.status !== body.status) {
+    return errorResponse(request, 409, 'INVALID_TRANSITION', 'This booking can no longer change status.');
+  }
 
   const now = new Date().toISOString();
   const update: Record<string, unknown> = { status: body.status };
@@ -64,6 +72,20 @@ Deno.serve(async (request) => {
     .select('*')
     .single();
   if (error || !updated) return errorResponse(request, 500, 'DB_ERROR', 'Could not update the booking.');
+
+  if (isAdmin) {
+    await writeAuditLog(admin, {
+      actorUserId: caller.user.id,
+      action: `booking.status_${body.status}`,
+      entityType: 'booking',
+      entityId: booking.id,
+      before: { status: booking.status },
+      after: { status: body.status },
+      reason: body.cancellationReason?.trim() || null,
+      ip: clientIp(request),
+      userAgent: request.headers.get('user-agent'),
+    });
+  }
 
   return json(request, { ok: true, data: updated });
 });

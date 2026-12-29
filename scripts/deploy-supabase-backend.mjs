@@ -41,6 +41,7 @@ const READY_FUNCTIONS = [
   { slug: 'provider-availability-manage', verifyJwt: true },
   { slug: 'safety-report-submit', verifyJwt: false },
   { slug: 'admin-manage', verifyJwt: true },
+  { slug: 'admin-bootstrap-owner', verifyJwt: false },
   { slug: 'account-manage', verifyJwt: true },
   { slug: 'auth-username-login', verifyJwt: false },
 ];

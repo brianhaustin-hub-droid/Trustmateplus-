@@ -1503,6 +1503,337 @@ Deno.serve(async (request) => {
       return json(request, { ok: true, data });
     }
 
+
+    case 'list_categories': {
+      const { data, error } = await admin.from('categories').select('*').order('display_order', { ascending: true });
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not load categories.');
+      return json(request, { ok: true, data: { categories: data ?? [] } });
+    }
+
+    case 'create_category': {
+      const name = cleanText(payload.name, 80);
+      if (name.length < 2) return errorResponse(request, 400, 'INVALID_NAME', 'Enter a category name.');
+      const slug = String(payload.slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      const description = cleanText(payload.description, 500);
+      const iconKey = cleanText(payload.iconKey, 40) || 'sparkles';
+      const imageUrl = payload.imageUrl ? cleanText(payload.imageUrl, 2000) : null;
+      const isActive = payload.isActive !== false;
+      const displayOrder = Number.isFinite(Number(payload.displayOrder)) ? Number(payload.displayOrder) : 0;
+      const { data, error } = await admin.from('categories').insert({
+        name, slug, description, icon_key: iconKey, image_url: imageUrl, is_active: isActive, display_order: displayOrder || 999,
+      }).select('*').single();
+      if (error || !data) return errorResponse(request, 500, 'DB_ERROR', 'Could not create category.');
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'category.create', entityType: 'category', entityId: data.id, after: { name: data.name }, ip, userAgent });
+      return json(request, { ok: true, data });
+    }
+
+    case 'update_category': {
+      const categoryId = String(payload.categoryId || '');
+      if (!isUuid(categoryId)) return errorResponse(request, 400, 'INVALID_ID', 'Invalid category id.');
+      const patch: Record<string, unknown> = {};
+      if (payload.name !== undefined) {
+        const n = cleanText(payload.name, 80);
+        if (n.length < 2) return errorResponse(request, 400, 'INVALID_NAME', 'Enter a category name.');
+        patch.name = n;
+        patch.slug = String(payload.slug || n).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      }
+      if (payload.description !== undefined) patch.description = cleanText(payload.description, 500);
+      if (payload.iconKey !== undefined) patch.icon_key = cleanText(payload.iconKey, 40) || 'sparkles';
+      if (payload.imageUrl !== undefined) patch.image_url = payload.imageUrl ? cleanText(payload.imageUrl, 2000) : null;
+      if (payload.isActive !== undefined) patch.is_active = payload.isActive === true;
+      if (payload.displayOrder !== undefined && Number.isFinite(Number(payload.displayOrder))) patch.display_order = Number(payload.displayOrder);
+      const { data, error } = await admin.from('categories').update(patch).eq('id', categoryId).select('*').single();
+      if (error || !data) return errorResponse(request, 500, 'DB_ERROR', 'Could not update category.');
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'category.update', entityType: 'category', entityId: data.id, after: patch, ip, userAgent });
+      return json(request, { ok: true, data });
+    }
+
+    case 'delete_category': {
+      const categoryId = String(payload.categoryId || '');
+      if (!isUuid(categoryId)) return errorResponse(request, 400, 'INVALID_ID', 'Invalid category id.');
+      // unlink from providers first
+      await admin.from('provider_profile_categories').delete().eq('category_id', categoryId);
+      const { error } = await admin.from('categories').delete().eq('id', categoryId);
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not delete category.');
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'category.delete', entityType: 'category', entityId: categoryId, ip, userAgent });
+      return json(request, { ok: true, data: { deleted: true } });
+    }
+
+    case 'reorder_categories': {
+      const ids = Array.isArray(payload.orderedIds) ? payload.orderedIds.map((v) => String(v)).filter(isUuid) : [];
+      for (let i = 0; i < ids.length; i++) {
+        await admin.from('categories').update({ display_order: i + 1 }).eq('id', ids[i]);
+      }
+      return json(request, { ok: true, data: { reordered: true } });
+    }
+
+
+    case 'create_location': {
+      const id = cleanText(payload.id, 120);
+      const county = cleanText(payload.county, 120);
+      const level = ['county','town','neighbourhood'].includes(String(payload.level)) ? String(payload.level) : 'county';
+      if (!county) return errorResponse(request, 400, 'INVALID_LOCATION', 'County is required.');
+      const row: Record<string, unknown> = {
+        id: id || undefined,
+        parent_id: payload.parentId ? String(payload.parentId) : null,
+        county_id: payload.countyId ? String(payload.countyId) : (level === 'county' ? (id || `loc-county-${county.toLowerCase().replace(/[^a-z0-9]+/g,'-')}`) : null),
+        name: cleanText(payload.name, 120) || county,
+        country: cleanText(payload.country, 60) || 'Kenya',
+        county,
+        town: cleanText(payload.town, 120),
+        neighbourhood: cleanText(payload.neighbourhood, 120),
+        level,
+        location_type: payload.locationType ? cleanText(payload.locationType, 60) : null,
+        alternate_names: Array.isArray(payload.alternateNames) ? payload.alternateNames.map((v:any)=>cleanText(v,80)).filter(Boolean) : [],
+        latitude: typeof payload.latitude === 'number' ? payload.latitude : null,
+        longitude: typeof payload.longitude === 'number' ? payload.longitude : null,
+        coordinate_source: payload.coordinateSource ? String(payload.coordinateSource) : 'unset',
+        source_classification: payload.sourceClassification ? String(payload.sourceClassification) : null,
+        review_status: payload.reviewStatus ? String(payload.reviewStatus) : 'approved',
+        boundary_review: payload.boundaryReview ?? null,
+        approximate_location: payload.approximateLocation !== false,
+        description: payload.description ? cleanText(payload.description, 500) : null,
+        map_visible: payload.mapVisible !== false,
+        public_display: payload.publicDisplay !== false,
+        is_active: payload.isActive !== false,
+      };
+      if (!row.id) delete row.id;
+      const { data, error } = await admin.from('locations').insert(row).select('*').single();
+      if (error || !data) return errorResponse(request, 500, 'DB_ERROR', 'Could not create location.');
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'location.create', entityType: 'location', entityId: data.id, after: { name: data.name, level: data.level }, ip, userAgent });
+      return json(request, { ok: true, data });
+    }
+
+    case 'update_location': {
+      const locationId = String(payload.locationId || '');
+      if (!locationId) return errorResponse(request, 400, 'INVALID_ID', 'Invalid location id.');
+      const patch: Record<string, unknown> = {};
+      if (payload.name !== undefined) patch.name = cleanText(payload.name, 120);
+      if (payload.county !== undefined) patch.county = cleanText(payload.county, 120);
+      if (payload.town !== undefined) patch.town = cleanText(payload.town, 120);
+      if (payload.neighbourhood !== undefined) patch.neighbourhood = cleanText(payload.neighbourhood, 120);
+      if (payload.level !== undefined) patch.level = payload.level;
+      if (payload.parentId !== undefined) patch.parent_id = payload.parentId;
+      if (payload.countyId !== undefined) patch.county_id = payload.countyId;
+      if (payload.locationType !== undefined) patch.location_type = payload.locationType;
+      if (payload.alternateNames !== undefined) patch.alternate_names = Array.isArray(payload.alternateNames) ? payload.alternateNames.map((v:any)=>cleanText(v,80)).filter(Boolean) : [];
+      if (payload.latitude !== undefined) patch.latitude = payload.latitude;
+      if (payload.longitude !== undefined) patch.longitude = payload.longitude;
+      if (payload.coordinateSource !== undefined) patch.coordinate_source = payload.coordinateSource;
+      if (payload.sourceClassification !== undefined) patch.source_classification = payload.sourceClassification;
+      if (payload.reviewStatus !== undefined) patch.review_status = payload.reviewStatus;
+      if (payload.boundaryReview !== undefined) patch.boundary_review = payload.boundaryReview;
+      if (payload.approximateLocation !== undefined) patch.approximate_location = payload.approximateLocation !== false;
+      if (payload.description !== undefined) patch.description = payload.description ? cleanText(payload.description, 500) : null;
+      if (payload.mapVisible !== undefined) patch.map_visible = payload.mapVisible !== false;
+      if (payload.publicDisplay !== undefined) patch.public_display = payload.publicDisplay !== false;
+      if (payload.isActive !== undefined) patch.is_active = payload.isActive !== false;
+      const { data, error } = await admin.from('locations').update(patch).eq('id', locationId).select('*').single();
+      if (error || !data) return errorResponse(request, 500, 'DB_ERROR', 'Could not update location.');
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'location.update', entityType: 'location', entityId: data.id, after: patch, ip, userAgent });
+      return json(request, { ok: true, data });
+    }
+
+    case 'delete_location': {
+      const locationId = String(payload.locationId || '');
+      if (!locationId) return errorResponse(request, 400, 'INVALID_ID', 'Invalid location id.');
+      const { error } = await admin.from('locations').delete().eq('id', locationId);
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not delete location.');
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'location.delete', entityType: 'location', entityId: locationId, ip, userAgent });
+      return json(request, { ok: true, data: { deleted: true } });
+    }
+
+    case 'merge_locations': {
+      const sourceId = String(payload.sourceId || '');
+      const targetId = String(payload.targetId || '');
+      if (!sourceId || !targetId || sourceId === targetId) return errorResponse(request, 400, 'INVALID_ID', 'sourceId and targetId are required.');
+      const { data: source } = await admin.from('locations').select('*').eq('id', sourceId).maybeSingle();
+      const { data: target } = await admin.from('locations').select('*').eq('id', targetId).maybeSingle();
+      if (!source || !target) return errorResponse(request, 404, 'NOT_FOUND', 'Source or target location not found.');
+      if (source.level !== target.level) return errorResponse(request, 400, 'LEVEL_MISMATCH', 'Locations must have the same level to merge.');
+      const now = new Date().toISOString();
+      const combinedAlts = Array.from(new Set([
+        ...(Array.isArray(target.alternate_names) ? target.alternate_names : []),
+        ...(Array.isArray(source.alternate_names) ? source.alternate_names : []),
+        source.name,
+      ].map((s: string) => String(s).trim()).filter(Boolean).filter((s: string) => s.toLowerCase() !== String(target.name).toLowerCase())));
+      // move child locations
+      await admin.from('locations').update({ parent_id: targetId, county_id: target.county_id, county: target.county, updated_at: now }).eq('parent_id', sourceId);
+      if (target.level === 'county') {
+        await admin.from('locations').update({ county_id: targetId, county: target.county, updated_at: now }).eq('county_id', sourceId);
+      }
+      // move providers
+      const { data: providers } = await admin.from('provider_profiles').select('id,county_id,town_id,neighbourhood_id').or(`county_id.eq.${sourceId},town_id.eq.${sourceId},neighbourhood_id.eq.${sourceId}`);
+      for (const p of providers ?? []) {
+        const patch: Record<string, unknown> = { updated_at: now };
+        if (p.county_id === sourceId) patch.county_id = targetId;
+        if (p.town_id === sourceId) { patch.town_id = targetId; patch.county_id = target.county_id; }
+        if (p.neighbourhood_id === sourceId) { patch.neighbourhood_id = targetId; patch.town_id = target.parent_id; patch.county_id = target.county_id; }
+        await admin.from('provider_profiles').update(patch).eq('id', p.id);
+      }
+      // update target alternate names (+ coords if missing)
+      const targetPatch: Record<string, unknown> = { alternate_names: combinedAlts, updated_at: now };
+      if (target.latitude === null && source.latitude !== null && source.longitude !== null) {
+        targetPatch.latitude = source.latitude;
+        targetPatch.longitude = source.longitude;
+        targetPatch.coordinate_source = source.coordinate_source;
+        targetPatch.map_visible = source.map_visible;
+      }
+      await admin.from('locations').update(targetPatch).eq('id', targetId);
+      await admin.from('locations').delete().eq('id', sourceId);
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'location.merge', entityType: 'location', entityId: targetId, after: { sourceId, targetId }, ip, userAgent });
+      return json(request, { ok: true, data: { merged: true, sourceId, targetId } });
+    }
+
+    case 'move_location_parent': {
+      const locId = String(payload.locId || payload.locationId || '');
+      const newParentId = String(payload.newParentId || payload.parentId || '');
+      if (!locId || !newParentId) return errorResponse(request, 400, 'INVALID_ID', 'locId and newParentId are required.');
+      const { data: target } = await admin.from('locations').select('*').eq('id', locId).maybeSingle();
+      const { data: parent } = await admin.from('locations').select('*').eq('id', newParentId).maybeSingle();
+      if (!target || !parent) return errorResponse(request, 404, 'NOT_FOUND', 'Location or parent not found.');
+      if (target.level === 'town' && parent.level !== 'county') return errorResponse(request, 400, 'INVALID_PARENT', 'Towns must move under a county.');
+      if (target.level === 'neighbourhood' && parent.level !== 'town') return errorResponse(request, 400, 'INVALID_PARENT', 'Neighbourhoods must move under a town.');
+      const now = new Date().toISOString();
+      const patch: Record<string, unknown> = {
+        parent_id: parent.id,
+        county_id: parent.county_id,
+        county: parent.county,
+        updated_at: now,
+      };
+      if (target.level === 'neighbourhood') patch.town = parent.town || parent.name;
+      await admin.from('locations').update(patch).eq('id', locId);
+      if (target.level === 'town') {
+        await admin.from('locations').update({ county_id: parent.county_id, county: parent.county, updated_at: now }).eq('parent_id', locId);
+      }
+      // providers
+      if (target.level === 'neighbourhood') {
+        await admin.from('provider_profiles').update({ town_id: parent.id, county_id: parent.county_id, city: parent.town || parent.county, updated_at: now }).eq('neighbourhood_id', locId);
+      }
+      if (target.level === 'town') {
+        await admin.from('provider_profiles').update({ county_id: parent.county_id, updated_at: now }).eq('town_id', locId);
+      }
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'location.move_parent', entityType: 'location', entityId: locId, after: { newParentId }, ip, userAgent });
+      return json(request, { ok: true, data: { moved: true } });
+    }
+
+    case 'resolve_boundary_review': {
+      const locId = String(payload.locId || payload.locationId || '');
+      const confirmedCountyId = String(payload.confirmedCountyId || '');
+      const evidenceNote = payload.evidenceNote ? String(payload.evidenceNote) : undefined;
+      if (!locId || !confirmedCountyId) return errorResponse(request, 400, 'INVALID_ID', 'locId and confirmedCountyId are required.');
+      const { data: target } = await admin.from('locations').select('*').eq('id', locId).maybeSingle();
+      const { data: countyNode } = await admin.from('locations').select('*').eq('id', confirmedCountyId).eq('level', 'county').maybeSingle();
+      if (!target || !countyNode) return errorResponse(request, 404, 'NOT_FOUND', 'Location or county not found.');
+      const now = new Date().toISOString();
+      const patch: Record<string, unknown> = {
+        county_id: countyNode.id,
+        county: countyNode.county,
+        review_status: 'approved',
+        source_classification: 'COUNTY_DOCUMENT',
+        public_display: true,
+        boundary_review: {
+          candidateCounties: (target.boundary_review?.candidateCounties ?? [countyNode.county]),
+          reason: (target.boundary_review?.reason ?? 'Cross-county administrative review.'),
+          referenceSource: target.boundary_review?.referenceSource,
+          isReferenceNoteOnly: false,
+          resolvedAt: now,
+          evidenceNote: evidenceNote?.trim() || undefined,
+        },
+        updated_at: now,
+      };
+      if (target.level === 'town') patch.parent_id = countyNode.id;
+      await admin.from('locations').update(patch).eq('id', locId);
+      if (target.level === 'town') {
+        await admin.from('locations').update({ county_id: countyNode.id, county: countyNode.county, updated_at: now }).eq('parent_id', locId);
+      }
+      await admin.from('provider_profiles').update({ county_id: countyNode.id, updated_at: now }).eq('town_id', locId);
+      await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'location.resolve_boundary', entityType: 'location', entityId: locId, after: { confirmedCountyId }, ip, userAgent });
+      return json(request, { ok: true, data: { resolved: true } });
+    }
+
+    case 'import_locations': {
+      const nodes = Array.isArray(payload.locations) ? payload.locations : [];
+      const dryRun = payload.dryRun === true;
+      let created = 0, updated = 0, skipped = 0;
+      const errors: string[] = [];
+      for (const raw of nodes) {
+        const r = raw as Record<string, unknown>;
+        const id = String(r.id || '').trim();
+        const county = String(r.county || '').trim();
+        if (!county) { skipped++; continue; }
+        const row: Record<string, unknown> = {
+          id: id || undefined,
+          parent_id: r.parentId ? String(r.parentId) : null,
+          county_id: r.countyId ? String(r.countyId) : (String(r.level) === 'county' ? (id || null) : null),
+          name: String(r.name || county).trim(),
+          country: String(r.country || 'Kenya').trim(),
+          county,
+          town: String(r.town || '').trim(),
+          neighbourhood: String(r.neighbourhood || '').trim(),
+          level: ['county','town','neighbourhood'].includes(String(r.level)) ? String(r.level) : 'county',
+          location_type: r.locationType ? String(r.locationType) : null,
+          alternate_names: Array.isArray(r.alternateNames) ? r.alternateNames.map((v:any)=>String(v).trim()).filter(Boolean) : [],
+          latitude: typeof r.latitude === 'number' ? r.latitude : null,
+          longitude: typeof r.longitude === 'number' ? r.longitude : null,
+          coordinate_source: r.coordinateSource ? String(r.coordinateSource) : 'unset',
+          source_classification: r.sourceClassification ? String(r.sourceClassification) : null,
+          review_status: r.reviewStatus ? String(r.reviewStatus) : 'approved',
+          boundary_review: r.boundaryReview ?? null,
+          approximate_location: r.approximateLocation !== false,
+          description: r.description ? String(r.description) : null,
+          map_visible: r.mapVisible !== false,
+          public_display: r.publicDisplay !== false,
+          is_active: r.isActive !== false,
+        };
+        if (!row.id) delete row.id;
+        if (dryRun) {
+          if (id) {
+            const { data: existing } = await admin.from('locations').select('id').eq('id', id).maybeSingle();
+            if (existing) updated++; else created++;
+          } else {
+            created++;
+          }
+          continue;
+        }
+        try {
+          if (id) {
+            const { data: existing } = await admin.from('locations').select('id').eq('id', id).maybeSingle();
+            if (existing) {
+              const { error } = await admin.from('locations').update(row).eq('id', id);
+              if (error) throw error;
+              updated++;
+            } else {
+              const { error } = await admin.from('locations').insert(row);
+              if (error) throw error;
+              created++;
+            }
+          } else {
+            const { error } = await admin.from('locations').insert(row);
+            if (error) throw error;
+            created++;
+          }
+        } catch (e) {
+          errors.push(`${id || county}: ${String(e)}`);
+          skipped++;
+        }
+      }
+      if (!dryRun) {
+        await writeAuditLog(admin, { actorUserId: caller.user.id, action: 'location.import', entityType: 'location', entityId: 'bulk', after: { created, updated, skipped, total: nodes.length }, ip, userAgent });
+      }
+      return json(request, { ok: true, data: { dryRun, created, updated, skipped, errors, total: nodes.length } });
+    }
+
+    case 'toggle_location_active': {
+      const locationId = String(payload.locationId || '');
+      if (!locationId) return errorResponse(request, 400, 'INVALID_ID', 'Invalid location id.');
+      const { data: existing } = await admin.from('locations').select('is_active').eq('id', locationId).maybeSingle();
+      const next = !(existing?.is_active === true);
+      const { data, error } = await admin.from('locations').update({ is_active: next }).eq('id', locationId).select('*').single();
+      if (error || !data) return errorResponse(request, 500, 'DB_ERROR', 'Could not toggle location.');
+      return json(request, { ok: true, data });
+    }
+
     default:
       return errorResponse(request, 400, 'UNKNOWN_ACTION', `Unsupported admin action: ${body.action}`);
   }

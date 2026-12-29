@@ -357,6 +357,7 @@ export type EdgeFunctionName =
   | 'provider-profile-manage'
   | 'provider-availability-manage'
   | 'admin-manage'
+  | 'admin-bootstrap-owner'
   | 'safety-report-submit'
   | 'claim-guest-payments';
 
@@ -378,6 +379,7 @@ export const EDGE_FUNCTION_NAMES: readonly EdgeFunctionName[] = [
   'provider-profile-manage',
   'provider-availability-manage',
   'admin-manage',
+  'admin-bootstrap-owner',
   'safety-report-submit',
   'claim-guest-payments',
 ];

@@ -353,3 +353,90 @@ export async function permanentlyDeleteAdminProvider(params: {
 }): Promise<ApiResult<{ providerId: string; deleted: boolean }>> {
   return adminAction('permanently_delete_provider', { ...params });
 }
+
+
+export interface AdminCategoryRow {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  image_url: string | null;
+  icon_key: string;
+  is_active: boolean;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listAdminCategories(): Promise<ApiResult<{ categories: AdminCategoryRow[] }>> {
+  return adminAction<{ categories: AdminCategoryRow[] }>('list_categories');
+}
+
+export async function createAdminCategory(payload: {
+  name: string;
+  description?: string;
+  iconKey?: string;
+  imageUrl?: string | null;
+  isActive?: boolean;
+  displayOrder?: number;
+  slug?: string;
+}): Promise<ApiResult<AdminCategoryRow>> {
+  return adminAction<AdminCategoryRow>('create_category', { ...payload });
+}
+
+export async function updateAdminCategory(params: {
+  categoryId: string;
+  updates: {
+    name?: string;
+    description?: string;
+    iconKey?: string;
+    imageUrl?: string | null;
+    isActive?: boolean;
+    displayOrder?: number;
+    slug?: string;
+  };
+}): Promise<ApiResult<AdminCategoryRow>> {
+  return adminAction<AdminCategoryRow>('update_category', {
+    categoryId: params.categoryId,
+    ...params.updates,
+    // map nested keys
+  });
+}
+
+export async function deleteAdminCategory(categoryId: string): Promise<ApiResult<{ deleted: boolean }>> {
+  return adminAction<{ deleted: boolean }>('delete_category', { categoryId });
+}
+
+export async function reorderAdminCategories(orderedIds: string[]): Promise<ApiResult<{ reordered: boolean }>> {
+  return adminAction<{ reordered: boolean }>('reorder_categories', { orderedIds });
+}
+
+
+export async function createAdminLocation(payload: Record<string, unknown>): Promise<ApiResult<any>> {
+  return adminAction('create_location', payload);
+}
+export async function updateAdminLocation(locationId: string, updates: Record<string, unknown>): Promise<ApiResult<any>> {
+  return adminAction('update_location', { locationId, ...updates });
+}
+export async function deleteAdminLocation(locationId: string): Promise<ApiResult<{ deleted: boolean }>> {
+  return adminAction<{ deleted: boolean }>('delete_location', { locationId });
+}
+export async function toggleAdminLocationActive(locationId: string): Promise<ApiResult<any>> {
+  return adminAction('toggle_location_active', { locationId });
+}
+
+export async function mergeAdminLocations(sourceId: string, targetId: string): Promise<ApiResult<{ merged: boolean }>> {
+  return adminAction<{ merged: boolean }>('merge_locations', { sourceId, targetId });
+}
+export async function moveAdminLocationParent(locId: string, newParentId: string): Promise<ApiResult<{ moved: boolean }>> {
+  return adminAction<{ moved: boolean }>('move_location_parent', { locId, newParentId });
+}
+export async function resolveAdminBoundaryReview(locId: string, confirmedCountyId: string, evidenceNote?: string): Promise<ApiResult<{ resolved: boolean }>> {
+  return adminAction<{ resolved: boolean }>('resolve_boundary_review', { locId, confirmedCountyId, evidenceNote });
+}
+export async function importAdminLocations(locations: unknown[], dryRun = false): Promise<ApiResult<{ dryRun: boolean; created: number; updated: number; skipped: number; errors: string[]; total: number }>> {
+  return adminAction('import_locations', { locations, dryRun });
+}
+export async function updateAdminPlatformSettings(payload: Record<string, unknown>): Promise<ApiResult<any>> {
+  return adminAction('update_settings', payload);
+}

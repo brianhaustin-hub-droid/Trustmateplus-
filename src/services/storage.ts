@@ -259,6 +259,8 @@ export function createSeedDatabase(): AppDatabase {
     requireConsentForPublish: true,
     quotaGb: 10,
     warningThresholdsPercent: [70, 85, 95],
+    externalVideoTestingEnabled: false,
+    showExternalCatalogueInVideoSection: false,
     usage: {
       totalBytes: 0,
       publicBytes: 0,
@@ -475,6 +477,8 @@ export function loadDatabase(): AppDatabase {
           quotaGb: seed.storageSettings.quotaGb,
           warningThresholdsPercent: seed.storageSettings.warningThresholdsPercent,
           usage: { ...seed.storageSettings.usage, ...(parsedStorage.usage || {}) },
+          externalVideoTestingEnabled: parsedStorage.externalVideoTestingEnabled === true,
+          showExternalCatalogueInVideoSection: parsedStorage.showExternalCatalogueInVideoSection === true,
         };
       })(),
       locations: locationMerge.locations,

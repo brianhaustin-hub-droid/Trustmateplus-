@@ -37,7 +37,7 @@ export const AUTH_CONFIGURED = Boolean(
   getSupabasePublicConfig().url && getSupabasePublicConfig().anonKey
 );
 export const PAYMENT_CONFIGURED = false;
-export const BOOKING_BACKEND_CONFIGURED = false;
+export const BOOKING_BACKEND_CONFIGURED = true;
 export const MEDIA_BACKEND_CONFIGURED = false;
 
 // Google OAuth credentials are not configured yet. Keep false until the

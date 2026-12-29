@@ -4,6 +4,7 @@
 import { preflight } from '../_shared/cors.ts';
 import { errorResponse, hasEnv, json, notConfigured } from '../_shared/http.ts';
 import { adminClient, requireUser, writeAuditLog } from '../_shared/supabase.ts';
+import { getR2Config, bucketName, deleteObject } from '../_shared/r2.ts';
 
 Deno.serve(async (request) => {
   const pre = preflight(request);
@@ -34,8 +35,17 @@ Deno.serve(async (request) => {
     return errorResponse(request, 403, 'FORBIDDEN', 'Not your media asset.');
   }
 
-  // TODO(connect R2): delete `object_key` from R2 only after these checks.
-  // For hard delete, also remove `original_object_key` if present.
+  try {
+    const cfg = getR2Config();
+    const bucket = asset.bucket === 'public' ? 'public' : 'private';
+    await deleteObject(cfg, bucketName(cfg, bucket), asset.object_key);
+    if (asset.original_object_key && asset.original_object_key !== asset.object_key) {
+      await deleteObject(cfg, bucketName(cfg, 'private'), asset.original_object_key);
+    }
+  } catch {
+    // Do not block metadata archival if R2 deletion fails.
+  }
+
   await admin
     .from('media_assets')
     .update({

@@ -47,6 +47,9 @@ verify_jwt = true
 [functions.media-moderate]
 verify_jwt = true
 
+[functions.media-abort-upload]
+verify_jwt = true
+
 [functions.provider-applications-submit]
 verify_jwt = false
 
@@ -58,6 +61,9 @@ verify_jwt = true
 
 [functions.admin-manage]
 verify_jwt = true
+
+[functions.admin-bootstrap-owner]
+verify_jwt = false
 
 [functions.claim-guest-payments]
 verify_jwt = true

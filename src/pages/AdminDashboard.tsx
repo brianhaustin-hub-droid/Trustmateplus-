@@ -31,6 +31,7 @@ import { AdminMediaLibrary } from '../components/admin/AdminMediaLibrary';
 import { AdminVideoCategories } from '../components/admin/AdminVideoCategories';
 import { AdminProviderMediaTab } from '../components/admin/AdminProviderMediaTab';
 import { AdminStorageSettings } from '../components/admin/AdminStorageSettings';
+import { AdminVideoLab } from '../components/admin/AdminVideoLab';
 import { AdminLocationManager } from '../components/admin/AdminLocationManager';
 import { AdminUserManagement } from '../components/admin/AdminUserManagement';
 import { AdminBrandingSettings } from '../components/admin/AdminBrandingSettings';
@@ -380,6 +381,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
     { id: 'locations', label: 'Location management', icon: <MapPin className="w-4 h-4" /> },
     { id: 'media', label: 'Media library', icon: <Film className="w-4 h-4" />, badge: db.videos.length > 0 ? db.videos.length : undefined },
     { id: 'video-categories', label: 'Video categories', icon: <FolderKanban className="w-4 h-4" /> },
+    { id: 'video-lab', label: 'Video lab (experimental)', icon: <Film className="w-4 h-4" /> },
     { id: 'categories', label: 'Service categories', icon: <Tags className="w-4 h-4" /> },
     { id: 'content', label: 'Content & FAQs', icon: <FileText className="w-4 h-4" /> },
     { id: 'users', label: 'Users', icon: <Users className="w-4 h-4" /> },
@@ -404,6 +406,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
     media: 'Media library',
     locations: 'Location management',
     'video-categories': 'Video categories',
+    'video-lab': 'Video lab (experimental)',
     categories: 'Service categories',
     content: 'Content & descriptions',
     users: 'User management',
@@ -1826,6 +1829,9 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
 
       {/* PHASE 2: VIDEO CATEGORIES */}
       {tab === 'video-categories' && <AdminVideoCategories />}
+
+      {/* TEMPORARY EXTERNAL VIDEO LAB */}
+      {tab === 'video-lab' && <AdminVideoLab />}
 
       {/* PHASE 1 CONTINUATION: LOCATION MANAGEMENT */}
       {tab === 'locations' && <AdminLocationManager />}

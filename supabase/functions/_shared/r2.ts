@@ -40,7 +40,8 @@ export function getR2Config(): R2Config {
     publicDomain: (Deno.env.get('CLOUDFLARE_R2_PUBLIC_DOMAIN') ?? '').replace(/\/+$/, ''),
     region: Deno.env.get('CLOUDFLARE_R2_REGION') ?? 'auto',
   };
-  const missing = Object.entries(cfg).filter(([, value]) => !value).map(([key]) => key);
+  const required: (keyof R2Config)[] = ['accountId', 'accessKeyId', 'secretAccessKey', 'bucketPublic', 'bucketPrivate', 'endpoint'];
+  const missing = required.filter((key) => !cfg[key]);
   if (missing.length > 0) {
     throw new Error(`Cloudflare R2 is not configured. Missing: ${missing.join(', ')}`);
   }
@@ -142,4 +143,6 @@ export function validateMediaUpload(params: {
  * - Large video: CreateMultipartUpload + presigned UploadPart URLs.
  * - Public delivery uses CLOUDFLARE_R2_PUBLIC_DOMAIN only, never r2.dev.
  */
-export const R2_SIGNER_NOT_CONNECTED = true;
+export const R2_SIGNER_NOT_CONNECTED = false;
+
+export * from './r2-sign.ts';

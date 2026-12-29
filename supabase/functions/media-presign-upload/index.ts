@@ -10,6 +10,9 @@ import {
   getR2Config,
   mediaPolicy,
   validateMediaUpload,
+  presignPutUrl,
+  presignPartUrl,
+  createMultipartUpload,
 } from '../_shared/r2.ts';
 
 const R2_ENV = [
@@ -67,7 +70,6 @@ Deno.serve(async (request) => {
   });
   if (!validation.ok) return errorResponse(request, 400, 'INVALID_MEDIA', validation.error);
 
-  const cfg = getR2Config();
   const assetId = crypto.randomUUID();
   // Uploads always land in the PRIVATE bucket first. Publication copies to public later.
   const objectKey = buildObjectKey({
@@ -81,6 +83,8 @@ Deno.serve(async (request) => {
 
   const uploadMode = body.kind === 'video' && body.multipart ? 'multipart' : 'single';
   const expiresAt = new Date(Date.now() + policy.presignTtlSeconds * 1000).toISOString();
+  const cfg = getR2Config();
+  const bucket = bucketName(cfg, 'private');
 
   const { error: insertError } = await admin.from('media_assets').insert({
     id: assetId,
@@ -117,15 +121,39 @@ Deno.serve(async (request) => {
     .single();
   if (sessionError || !session) return errorResponse(request, 500, 'DB_ERROR', 'Could not create the upload session.');
 
-  // TODO(connect R2 with SigV4): generate the presigned PUT URL(s) against
-  // `bucketName(cfg, 'private')` here. Never return R2 credentials to the browser.
-  void bucketName;
+  let r2UploadId: string | null = null;
+  let partUrls: Array<{ partNumber: number; url: string }> = [];
+  let uploadUrl: string | null = null;
+
+  if (uploadMode === 'single') {
+    uploadUrl = await presignPutUrl(cfg, bucket, objectKey, policy.presignTtlSeconds, body.mimeType);
+  } else {
+    r2UploadId = await createMultipartUpload(cfg, bucket, objectKey, body.mimeType);
+    const totalParts = Math.max(1, Math.ceil(body.sizeBytes / policy.multipartPartSizeBytes));
+    for (let i = 1; i <= totalParts; i++) {
+      const url = await presignPartUrl(cfg, bucket, objectKey, r2UploadId, i, policy.presignTtlSeconds);
+      partUrls.push({ partNumber: i, url });
+    }
+  }
+
+  await admin
+    .from('media_upload_sessions')
+    .update({ r2_upload_id: r2UploadId, status: 'uploading' })
+    .eq('id', session.id);
+
   return json(request, {
-    ok: false,
-    error: {
-      code: 'R2_SIGNING_NOT_IMPLEMENTED',
-      message: 'R2 credentials detected, but SigV4 presign signing is not wired yet.',
+    ok: true,
+    data: {
+      assetId,
+      uploadSessionId: session.id,
+      objectKey,
+      bucket: 'private',
+      uploadMode,
+      expiresAt,
+      uploadUrl,
+      partSizeBytes: uploadMode === 'multipart' ? policy.multipartPartSizeBytes : null,
+      partUrls,
+      r2UploadId,
     },
-    data: { assetId, uploadSessionId: session.id, objectKey, bucket: 'private', uploadMode, expiresAt },
-  }, 501);
+  });
 });

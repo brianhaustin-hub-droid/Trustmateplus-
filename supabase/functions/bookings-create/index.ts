@@ -80,12 +80,22 @@ Deno.serve(async (request) => {
   if (error || !booking) return errorResponse(request, 500, 'DB_ERROR', 'Could not create the booking request.');
 
   if (provider.owner_user_id) {
-    await admin.from('notifications').insert({
-      user_id: provider.owner_user_id,
-      title: 'New booking request',
-      message: `${body.date} at ${body.timeSlot}`,
-      link: '/dashboard/provider',
-    });
+    const { data: existingNotification } = await admin
+      .from('notifications')
+      .select('id')
+      .eq('user_id', provider.owner_user_id)
+      .eq('title', 'New booking request')
+      .eq('message', `${body.date} at ${body.timeSlot}`)
+      .eq('link', '/dashboard/provider')
+      .maybeSingle();
+    if (!existingNotification) {
+      await admin.from('notifications').insert({
+        user_id: provider.owner_user_id,
+        title: 'New booking request',
+        message: `${body.date} at ${body.timeSlot}`,
+        link: '/dashboard/provider',
+      });
+    }
   }
 
   return json(request, { ok: true, data: booking });

@@ -926,7 +926,7 @@ export const CreatorLoginPage: React.FC = () => {
 
 export const AdminLoginPage: React.FC = () => {
   const { navigate, refreshAuth } = useApp();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState('brianhaustin360@gmail.com');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
