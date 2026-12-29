@@ -23,6 +23,7 @@ export const Navbar: React.FC = () => {
     { label: 'Marketplace', path: '/marketplace' },
     { label: 'Explore Map', path: '/map' },
     { label: 'Categories', path: '/categories' },
+    { label: 'Videos', path: '/videos' },
     { label: 'Safety', path: '/safety' },
     { label: 'Support', path: '/support' },
     { label: 'For providers', path: '/become-a-provider' },
@@ -33,10 +34,10 @@ export const Navbar: React.FC = () => {
   const handleDashboardJump = () => {
     setMenuOpen(false);
     setMobileOpen(false);
-    if (!currentUser) return navigate('/auth/login');
+    if (!currentUser) return navigate('/creator/login');
     if (currentUser.role === 'admin') return navigate('/admin');
     if (currentUser.role === 'provider') return navigate('/dashboard/provider');
-    return navigate('/dashboard/customer');
+    return navigate('/creator/login');
   };
 
   return (
@@ -138,13 +139,22 @@ export const Navbar: React.FC = () => {
               )}
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => navigate('/auth/login')}
-              className="px-4 py-2 rounded-lg text-sm font-semibold ig-gradient text-white hover:brightness-95 transition-all whitespace-nowrap shrink-0"
-            >
-              Sign in
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/creator/login')}
+                className="px-4 py-2 rounded-lg text-sm font-semibold ig-gradient text-white hover:brightness-95 transition-all whitespace-nowrap shrink-0"
+              >
+                Creator login
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/admin/login')}
+                className="px-4 py-2 rounded-lg text-sm font-semibold border border-[#DBDBDB] text-[#262626] hover:border-[#262626]/40 transition-all whitespace-nowrap shrink-0"
+              >
+                Admin
+              </button>
+            </div>
           )}
         </div>
 
@@ -218,21 +228,21 @@ export const Navbar: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
-                    navigate('/auth/login');
+                    navigate('/creator/login');
                   }}
                   className="px-4 py-2.5 rounded-lg text-sm font-semibold ig-gradient text-white text-center"
                 >
-                  Sign in
+                  Creator login
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
-                    navigate('/auth/register');
+                    navigate('/admin/login');
                   }}
                   className="px-4 py-2.5 rounded-lg text-sm font-semibold border border-[#DBDBDB] text-[#262626] text-center"
                 >
-                  Create account
+                  Admin login
                 </button>
               </div>
             )}

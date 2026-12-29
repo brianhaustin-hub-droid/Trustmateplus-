@@ -38,10 +38,10 @@ export const ProviderDashboard: React.FC = () => {
         </p>
         <button
           type="button"
-          onClick={() => navigate('/auth/login')}
+          onClick={() => navigate('/creator/login')}
           className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-[#262626] text-white"
         >
-          Go to sign in
+          Go to creator login
         </button>
       </div>
     );
@@ -64,10 +64,10 @@ export const ProviderDashboard: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/dashboard/customer')}
+            onClick={() => navigate('/become-a-provider')}
             className="px-5 py-2.5 rounded-lg text-sm font-semibold border border-[#DBDBDB] bg-white text-[#262626]"
           >
-            Customer dashboard
+            Become a provider
           </button>
         </div>
       </div>
@@ -123,10 +123,10 @@ export const ProviderDashboard: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/auth/login')}
+            onClick={() => navigate('/creator/login')}
             className="px-5 py-2.5 rounded-lg text-sm font-semibold border border-[#DBDBDB] bg-white text-[#262626]"
           >
-            Account sign in
+            Creator login
           </button>
         </div>
       </div>

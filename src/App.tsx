@@ -12,6 +12,8 @@ import { MarketplacePage } from './pages/MarketplacePage';
 import { LiveMapPage } from './pages/LiveMapPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ProviderProfilePage } from './pages/ProviderProfilePage';
+import { VideoDiscoveryPage } from './pages/VideoDiscoveryPage';
+import { VideoWatchPage } from './pages/VideoWatchPage';
 import {
   FaqsPage,
   HowItWorksPage,
@@ -24,30 +26,23 @@ import {
   AdminLoginPage,
   AuthCallbackPage,
   ChangePasswordPage,
+  CreatorLoginPage,
   ForgotPasswordPage,
-  GoogleAuthDemoPage,
-  LoginPage,
-  RegisterPage,
   ResetPasswordPage,
 } from './pages/AuthPages';
 import { BecomeProviderPage } from './pages/BecomeProviderPage';
-import { CustomerDashboard } from './pages/CustomerDashboard';
 import { ProviderDashboard } from './pages/ProviderDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
-import { AccountPage } from './pages/AccountPage';
 
 const RouterView: React.FC = () => {
   const { route, authReady, currentUser, mustChangePassword } = useApp();
   const cleanPath = route.split('?')[0] || '/';
 
   const isProtectedPath =
-    cleanPath === '/dashboard/customer' ||
-    cleanPath.startsWith('/dashboard/customer/') ||
     cleanPath === '/dashboard/provider' ||
     cleanPath.startsWith('/dashboard/provider/') ||
-    cleanPath === '/account' ||
-    cleanPath.startsWith('/account/') ||
-    ((cleanPath === '/admin' || cleanPath.startsWith('/admin/')) && cleanPath !== '/admin/login');
+    ((cleanPath === '/admin' || cleanPath.startsWith('/admin/')) && cleanPath !== '/admin/login') ||
+    ((cleanPath === '/creator' || cleanPath.startsWith('/creator/')) && cleanPath !== '/creator/login');
 
   // Wait for the Supabase session check before showing protected screens.
   if (isProtectedPath && !authReady) {
@@ -73,9 +68,6 @@ const RouterView: React.FC = () => {
   }
 
   // Dashboard full-viewport routes (no public navbar/footer)
-  if (cleanPath === '/dashboard/customer' || cleanPath.startsWith('/dashboard/customer/')) {
-    return <CustomerDashboard />;
-  }
   if (cleanPath === '/dashboard/provider' || cleanPath.startsWith('/dashboard/provider/')) {
     return <ProviderDashboard />;
   }
@@ -86,6 +78,17 @@ const RouterView: React.FC = () => {
           <Navbar />
           <main className="flex-1">
             <AdminLoginPage />
+          </main>
+          <Footer />
+        </>
+      );
+    }
+    if (cleanPath === '/creator/login') {
+      return (
+        <>
+          <Navbar />
+          <main className="flex-1">
+            <CreatorLoginPage />
           </main>
           <Footer />
         </>
@@ -123,6 +126,11 @@ const RouterView: React.FC = () => {
     page = <LiveMapPage />;
   } else if (cleanPath === '/categories') {
     page = <CategoriesPage />;
+  } else if (cleanPath === '/videos') {
+    page = <VideoDiscoveryPage />;
+  } else if (cleanPath.startsWith('/videos/')) {
+    const id = cleanPath.replace('/videos/', '');
+    page = <VideoWatchPage videoId={id} />;
   } else if (cleanPath.startsWith('/providers/')) {
     const id = cleanPath.replace('/providers/', '');
     page = <ProviderProfilePage providerId={id} />;
@@ -140,12 +148,8 @@ const RouterView: React.FC = () => {
     page = <SupportPage />;
   } else if (cleanPath === '/become-a-provider') {
     page = <BecomeProviderPage />;
-  } else if (cleanPath === '/auth/login') {
-    page = <LoginPage />;
-  } else if (cleanPath === '/auth/register') {
-    page = <RegisterPage />;
-  } else if (cleanPath === '/auth/google') {
-    page = <GoogleAuthDemoPage />;
+  } else if (cleanPath === '/creator/login') {
+    page = <CreatorLoginPage />;
   } else if (cleanPath === '/auth/forgot-password') {
     page = <ForgotPasswordPage />;
   } else if (cleanPath === '/auth/reset-password') {
@@ -154,8 +158,6 @@ const RouterView: React.FC = () => {
     page = <ChangePasswordPage />;
   } else if (cleanPath === '/auth/callback') {
     page = <AuthCallbackPage />;
-  } else if (cleanPath === '/account' || cleanPath.startsWith('/account/')) {
-    page = <AccountPage />;
   }
 
   return (

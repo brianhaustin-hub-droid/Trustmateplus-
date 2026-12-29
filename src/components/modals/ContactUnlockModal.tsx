@@ -193,47 +193,7 @@ export const ContactUnlockModal: React.FC = () => {
                 </button>
               </div>
 
-              {!currentUser && !promptDismissed && (
-                <div className="rounded-xl bg-[#FAFAFA] border border-[#DBDBDB] p-3 space-y-2">
-                  <p className="text-xs text-[#737373] leading-relaxed">
-                    Enjoying TrustMatePlus? Create an optional account to save your favourite providers
-                    and unlocked contacts across sessions.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleClose();
-                        navigate('/auth/register');
-                      }}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#DBDBDB] bg-white text-[#262626] hover:border-[#262626]/40 transition-colors"
-                    >
-                      Create an account
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPromptDismissed(true)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#262626] text-white hover:bg-[#171717] transition-colors"
-                    >
-                      Continue as guest
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className={`flex items-center pt-1 ${currentUser ? 'justify-between' : 'justify-end'}`}>
-                {currentUser && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleClose();
-                      navigate('/dashboard/customer');
-                    }}
-                    className="text-xs font-semibold text-[#262626] hover:underline"
-                  >
-                    View unlocked contacts
-                  </button>
-                )}
+              <div className="flex items-center justify-end pt-1">
                 <button
                   type="button"
                   onClick={handleClose}

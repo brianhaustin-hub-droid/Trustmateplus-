@@ -468,8 +468,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toggleSaveProvider = useCallback(
     (providerId: string) => {
       if (!currentUser) {
-        pushToast('info', 'Sign in to save profiles', 'Create or select a demo account to keep saved companions.');
-        navigate('/auth/login');
+        pushToast('info', 'Sign in unavailable', 'Provider and administrator accounts are created by an administrator.');
         return;
       }
       setDb((prev) => {
@@ -493,7 +492,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toggleBlockProvider = useCallback(
     (providerId: string) => {
       if (!currentUser) {
-        pushToast('info', 'Sign in required', 'Sign in with a demo account to block listings.');
+        pushToast('info', 'Sign in unavailable', 'Provider and administrator accounts are created by an administrator.');
         return;
       }
       setDb((prev) => {

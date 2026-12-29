@@ -104,7 +104,7 @@ const PasswordInput: React.FC<{
 export function dashboardRouteForRole(user: Pick<User, 'role'>): string {
   if (user.role === 'admin') return '/admin';
   if (user.role === 'provider') return '/dashboard/provider';
-  return '/dashboard/customer';
+  return '/';
 }
 
 export const LoginPage: React.FC = () => {
@@ -310,7 +310,7 @@ export const RegisterPage: React.FC = () => {
     await refreshAuth();
     const returnTo = consumeAuthReturnTo();
     if (returnTo) navigate(returnTo);
-    else navigate(accountType === 'provider_applicant' ? '/become-a-provider' : '/dashboard/customer');
+    else navigate(accountType === 'provider_applicant' ? '/become-a-provider' : '/');
   };
 
   if (needsVerification) {
@@ -835,6 +835,91 @@ export const AuthCallbackPage: React.FC = () => {
           Go to sign in
         </button>
       </div>
+    </AuthShell>
+  );
+};
+
+export const CreatorLoginPage: React.FC = () => {
+  const { navigate, refreshAuth } = useApp();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!username.trim() || !password) {
+      setError('Enter your creator username and password.');
+      return;
+    }
+    setBusy(true);
+    const res = await signInWithUsername(username, password, true);
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error.message);
+      return;
+    }
+    if (res.data.role !== 'provider') {
+      await signOut('local');
+      await refreshAuth();
+      setError('This account does not have creator access.');
+      return;
+    }
+    await refreshAuth();
+    if (res.data.mustChangePassword) {
+      navigate('/auth/change-password');
+      return;
+    }
+    navigate('/dashboard/provider');
+  };
+
+  return (
+    <AuthShell
+      title="Creator portal"
+      subtitle="Administrator-created provider accounts sign in with a username and password."
+    >
+      {!AUTH_CONFIGURED && <AuthUnavailableNotice />}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <ErrorNotice message={error} />
+        <div>
+          <label htmlFor="creator-username" className="block text-xs font-semibold text-[#262626] mb-1">
+            Username
+          </label>
+          <input
+            id="creator-username"
+            type="text"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="provider.username"
+            autoComplete="username"
+            required
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+          />
+        </div>
+        <div>
+          <label htmlFor="creator-pw" className="block text-xs font-semibold text-[#262626] mb-1">
+            Password
+          </label>
+          <PasswordInput id="creator-pw" value={password} onChange={setPassword} autoComplete="current-password" />
+        </div>
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full py-2.5 rounded-lg text-sm font-semibold ig-gradient text-white hover:brightness-95 disabled:opacity-60"
+        >
+          {busy ? 'Signing in…' : 'Sign in to Creator Portal'}
+        </button>
+      </form>
+
+      <button
+        type="button"
+        onClick={() => navigate('/admin/login')}
+        className="inline-flex items-center gap-1.5 text-xs text-[#737373] hover:text-[#262626]"
+      >
+        Administrator login
+      </button>
     </AuthShell>
   );
 };

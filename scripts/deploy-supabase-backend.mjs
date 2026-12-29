@@ -67,9 +67,9 @@ const REDIRECT_URLS = [
 const AUTH_SETTINGS = {
   site_url: SITE_URL,
   uri_allow_list: REDIRECT_URLS.join(','),
-  disable_signup: false,
+  disable_signup: true,
   external_email_enabled: true,
-  external_phone_enabled: false,
+  external_phone_enabled: true,
   external_google_enabled: false,
   mailer_autoconfirm: false,
   sms_autoconfirm: false,

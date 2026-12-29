@@ -330,6 +330,7 @@ Deno.serve(async (request) => {
       platform_rules_confirmed: true,
       media_rights_confirmed: true,
       contact_verification_status: 'unverified',
+      creator_login_interest: body.creatorLoginInterest === true,
       status: 'pending_review',
       source: 'public_form',
     })

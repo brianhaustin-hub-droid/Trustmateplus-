@@ -58,6 +58,7 @@ export const BecomeProviderPage: React.FC = () => {
   const [publicationConsent, setPublicationConsent] = useState(false);
   const [platformRulesConfirmed, setPlatformRulesConfirmed] = useState(false);
   const [mediaRightsConfirmed, setMediaRightsConfirmed] = useState(false);
+  const [creatorLoginInterest, setCreatorLoginInterest] = useState(false);
 
   // Honeypot field. Real visitors never see or fill this.
   const [website, setWebsite] = useState('');
@@ -188,6 +189,7 @@ export const BecomeProviderPage: React.FC = () => {
       publicationConsent,
       platformRulesConfirmed,
       mediaRightsConfirmed,
+      creatorLoginInterest,
       website,
     });
     setSubmitting(false);
@@ -694,6 +696,21 @@ export const BecomeProviderPage: React.FC = () => {
               </span>
             </label>
           ))}
+        </section>
+
+        <section className="space-y-2 pt-2 border-t border-[#DBDBDB]">
+          <label className="flex items-start gap-3 text-sm text-[#262626] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={creatorLoginInterest}
+              onChange={(e) => setCreatorLoginInterest(e.target.checked)}
+              className="mt-1 accent-[#262626]"
+            />
+            <span>
+              <strong>Optional creator login:</strong> I would like an administrator to create a
+              username and password so I can update my own approved profile later.
+            </span>
+          </label>
         </section>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">

@@ -19,12 +19,12 @@ enabled = true
 site_url = "https://www.trustmateplus.ke"
 additional_redirect_urls = ["http://localhost:3000", "http://localhost:3000/?auth_callback=1", "https://www.trustmateplus.ke", "https://www.trustmateplus.ke/?auth_callback=1", "https://trustmateplus.ke", "https://trustmateplus.ke/?auth_callback=1"]
 jwt_expiry = 3600
-enable_signup = true
+enable_signup = false
 enable_confirmations = true
 # Google OAuth is configured in the Supabase Dashboard -> Authentication -> Providers.
 
 [auth.email]
-enable_signup = true
+enable_signup = false
 double_confirm_changes = true
 enable_confirmations = true
 

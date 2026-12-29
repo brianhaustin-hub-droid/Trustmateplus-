@@ -13,6 +13,8 @@ import {
   Check,
   X,
   Archive,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 import { ImageAsset, MediaModerationStatus, VideoAsset } from '../../types';
 import { useApp } from '../../context/AppContext';
@@ -45,6 +47,7 @@ export const AdminMediaLibrary: React.FC<AdminMediaLibraryProps> = ({ onOpenVide
     getVideoCategoryById,
     setVideoModerationStatus,
     updateVideoAsset,
+    moveVideoOrder,
     deleteVideoAsset,
     updateImageAsset,
     deleteImageAsset,
@@ -458,6 +461,22 @@ export const AdminMediaLibrary: React.FC<AdminMediaLibraryProps> = ({ onOpenVide
                           <X className="w-3.5 h-3.5" />
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => moveVideoOrder(v.providerId, v.id, 'up')}
+                        title="Move up"
+                        className="p-1.5 rounded-lg border border-[#DBDBDB] text-[#737373] hover:text-[#262626]"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveVideoOrder(v.providerId, v.id, 'down')}
+                        title="Move down"
+                        className="p-1.5 rounded-lg border border-[#DBDBDB] text-[#737373] hover:text-[#262626]"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => setVideoModerationStatus(v.id, 'archived')}

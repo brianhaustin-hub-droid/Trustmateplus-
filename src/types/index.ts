@@ -219,6 +219,7 @@ export interface ProviderApplication {
   platformRulesConfirmed?: boolean;
   mediaRightsConfirmed?: boolean;
   contactVerificationStatus?: VerificationStatus;
+  creatorLoginInterest?: boolean;
   status: ApplicationStatus;
   adminNotes?: string;
   internalNotes?: string;

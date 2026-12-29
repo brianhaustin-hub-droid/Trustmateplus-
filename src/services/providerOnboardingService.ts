@@ -35,6 +35,7 @@ export interface PublicApplicationInput {
   publicationConsent: boolean;
   platformRulesConfirmed: boolean;
   mediaRightsConfirmed: boolean;
+  creatorLoginInterest?: boolean;
   website?: string; // Honeypot: real visitors leave this empty.
 }
 

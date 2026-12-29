@@ -1153,6 +1153,12 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
                         {String(selectedApp.contact_verification_status || 'unverified').replace(/_/g, ' ')}
                       </p>
                     </div>
+                    <div>
+                      <p className="text-[#737373]">Creator login requested</p>
+                      <p className="font-semibold text-[#262626]">
+                        {selectedApp.creator_login_interest ? 'Yes' : 'No'}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">

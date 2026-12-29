@@ -199,10 +199,11 @@ try {
     providerB: '55555555-5555-5555-5555-555555555555',
   };
   for (const [name, id] of Object.entries(users)) {
+    const email = name === 'admin' ? 'brianhaustin360@gmail.com' : `${name.toLowerCase()}@example.test`;
     await db.query(
       `insert into auth.users (id, email, raw_user_meta_data, email_confirmed_at)
        values ($1, $2, $3::jsonb, now())`,
-      [id, `${name.toLowerCase()}@example.test`, JSON.stringify({ full_name: `Test ${name}` })]
+      [id, email, JSON.stringify({ full_name: `Test ${name}` })]
     );
   }
   // Verify trigger created profiles + customer role for all.
@@ -563,10 +564,11 @@ try {
   await actAs(db, 'authenticated', users.customerA);
   await expectError(db, 'customer cannot run bootstrap_first_admin', `select public.bootstrap_first_admin('${users.admin}@example.test')`);
   await db.query('reset role');
+  await actAsOwner(db);
   // Remove admin role temporarily to test the clean bootstrap path.
   await db.query("delete from public.user_roles where role = 'admin'");
   await expectError(db, 'bootstrap rejects unknown email', `select public.bootstrap_first_admin('nobody@example.test')`);
-  const bootstrapped = await db.query(`select public.bootstrap_first_admin('admin@example.test') as id`);
+  const bootstrapped = await db.query(`select public.bootstrap_first_admin('brianhaustin360@gmail.com') as id`);
   record('owner/service bootstrap promotes chosen existing user', bootstrapped.rows[0]?.id === users.admin && (await count(db, "select count(*) from public.user_roles where role='admin'")) === 1);
   record('bootstrap action is audited', (await count(db, "select count(*) from public.admin_audit_logs where action='user_role.bootstrap_admin'")) === 1);
   await expectError(db, 'bootstrap refuses when an admin already exists', `select public.bootstrap_first_admin('customerA@example.test')`);

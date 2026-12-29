@@ -101,23 +101,18 @@ export const Footer: React.FC = () => {
             <h3 className="text-sm font-semibold text-white mb-4">Accounts</h3>
             <ul className="space-y-2.5 text-sm text-white/75">
               <li>
-                <button type="button" onClick={() => navigate('/auth/login')} className="hover:text-[#FCAF45] transition-colors">
-                  Customer sign in
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate('/auth/register')} className="hover:text-[#FCAF45] transition-colors">
-                  Create account
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate('/dashboard/provider')} className="hover:text-[#FCAF45] transition-colors">
-                  Provider dashboard
+                <button type="button" onClick={() => navigate('/creator/login')} className="hover:text-[#FCAF45] transition-colors">
+                  Creator login
                 </button>
               </li>
               <li>
                 <button type="button" onClick={() => navigate('/admin/login')} className="hover:text-[#FCAF45] transition-colors">
                   Admin portal
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => navigate('/dashboard/provider')} className="hover:text-[#FCAF45] transition-colors">
+                  Provider dashboard
                 </button>
               </li>
             </ul>

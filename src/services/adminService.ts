@@ -164,6 +164,7 @@ export interface AdminApplicationRow {
   platform_rules_confirmed: boolean;
   media_rights_confirmed: boolean;
   contact_verification_status: string;
+  creator_login_interest?: boolean;
   status: AdminApplicationStatus;
   admin_notes: string | null;
   internal_notes: string | null;

@@ -50,8 +50,7 @@ async function fn(name, body, opts = {}) {
 }
 
 const testEmail = 'onboarding.test@example.invalid';
-const adminEmail = 'onboarding.admin.test@example.invalid';
-const adminPassword = 'TestAdminPass12345';
+const adminEmail = 'brianhaustin360@gmail.com';
 
 const authBefore = await svc('/auth/v1/admin/users?per_page=200');
 
@@ -61,8 +60,6 @@ for (const row of stale.data || []) {
   if (row.linked_provider_id) await svc(`/rest/v1/provider_profiles?id=eq.${row.linked_provider_id}`, { method: 'DELETE' });
   await svc(`/rest/v1/provider_applications?id=eq.${row.id}`, { method: 'DELETE' });
 }
-const staleAdmin = (authBefore.data?.users || []).find((u) => u.email === adminEmail);
-if (staleAdmin) await svc(`/auth/v1/admin/users/${staleAdmin.id}`, { method: 'DELETE' });
 await svc('/rest/v1/provider_application_rate_limits?id=not.is.null', { method: 'DELETE' });
 const authClean = await svc('/auth/v1/admin/users?per_page=200');
 const usersBefore = (authClean.data?.users || []).length;
@@ -151,31 +148,21 @@ const anonUpdateApps = await anon(`/rest/v1/provider_applications?reference=eq.$
 });
 rec('Anon cannot change application status', [401, 403, 404].includes(anonUpdateApps.status), `HTTP ${anonUpdateApps.status}`);
 
-// 2. Admin-only application access: create disposable admin.
-const createdAdmin = await svc('/auth/v1/admin/users', {
+// 2. Admin-only application access: use the sole platform owner administrator.
+const linkRes = await svc('/auth/v1/admin/generate_link', {
   method: 'POST',
-  body: JSON.stringify({
-    email: adminEmail,
-    password: adminPassword,
-    email_confirm: true,
-    user_metadata: { full_name: 'Onboarding Test Admin', display_name: 'Test Admin' },
-  }),
+  body: JSON.stringify({ type: 'magiclink', email: adminEmail }),
 });
-const adminId = createdAdmin.data?.id || createdAdmin.data?.user?.id;
-if (!adminId) { console.error('Could not create temp admin', createdAdmin.data); process.exit(1); }
-await svc('/rest/v1/user_roles', {
-  method: 'POST',
-  headers: { Prefer: 'resolution=merge-duplicates' },
-  body: JSON.stringify({ user_id: adminId, role: 'admin' }),
-});
-const tokenRes = await fetch(`${BASE}/auth/v1/token?grant_type=password`, {
+const adminId = linkRes.data?.id;
+if (!adminId) { console.error('Could not resolve platform owner admin', linkRes.data); process.exit(1); }
+const verifyRes = await fetch(`${BASE}/auth/v1/verify`, {
   method: 'POST',
   headers: { apikey: ANON, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+  body: JSON.stringify({ type: 'magiclink', token_hash: linkRes.data.hashed_token }),
 });
-const tokenJson = await tokenRes.json();
-const adminToken = tokenJson.access_token;
-rec('Disposable test administrator can sign in', Boolean(adminToken), `HTTP ${tokenRes.status}`);
+const verifyJson = await verifyRes.json();
+const adminToken = verifyJson.access_token;
+rec('Platform owner administrator can sign in', Boolean(adminToken), `HTTP ${verifyRes.status}`);
 const adminCall = (action, payload = {}) => fn('admin-manage', { action, payload }, { headers: { Authorization: `Bearer ${adminToken}` } });
 
 const anonAdmin = await fn('admin-manage', { action: 'list_applications', payload: {} });
@@ -289,7 +276,6 @@ await svc(`/rest/v1/provider_applications?id=eq.${appRow.id}`, { method: 'DELETE
 await svc('/rest/v1/provider_application_rate_limits?id=not.is.null', { method: 'DELETE' });
 await svc(`/rest/v1/admin_audit_logs?entity_type=eq.provider_application&entity_id=eq.${appRow.id}`, { method: 'DELETE' });
 await svc(`/rest/v1/admin_audit_logs?entity_type=eq.provider_profile&entity_id=eq.${providerId}`, { method: 'DELETE' });
-await svc(`/auth/v1/admin/users/${adminId}`, { method: 'DELETE' });
 const finalApps = await svc('/rest/v1/provider_applications?select=id');
 const finalProfiles = await svc('/rest/v1/provider_profiles?select=id');
 const finalAuth = await svc('/auth/v1/admin/users?per_page=200');
