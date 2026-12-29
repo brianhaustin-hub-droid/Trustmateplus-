@@ -20,7 +20,7 @@ export const HowItWorksPage: React.FC = () => {
     {
       num: '03',
       title: `Unlock contact access (${formatKes(db.settings.contactUnlockFeeKes)})`,
-      body: 'No account required — complete the one-time contact-access unlock per provider. Real M-Pesa payments via Paystack are planned for backend launch; this prototype uses a Demo Payment action.',
+      body: 'No account required — complete the one-time contact-access unlock per provider. M-Pesa payments via Paystack are planned for backend launch; checkout stays disabled until the secure payment backend is connected.',
     },
     {
       num: '04',
@@ -386,7 +386,7 @@ export const PrivacyPage: React.FC = () => {
           </h2>
           <p>
             Provider promotional videos and portfolio galleries are delivered through enterprise
-            content delivery networks (e.g. Bunny Stream or FileMoon CDN). These media processors do
+            Cloudflare R2 object storage and the connected custom media delivery domain. These media processors do
             not receive provider personal identifiable information (PII) beyond anonymised video
             identifiers and display titles.
           </p>

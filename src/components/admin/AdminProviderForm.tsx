@@ -9,6 +9,12 @@ import {
 } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { MEDIA_ASSETS } from '../../services/storage';
+import {
+  createAdminProvider,
+  updateAdminProvider,
+  type AdminProviderCategory,
+  type AdminProviderProfileRow,
+} from '../../services/adminService';
 import { hasValidCoordinates } from '../../services/locationService';
 import { SafeImage } from '../ui/SafeImage';
 import { HierarchicalLocationSelect } from '../ui/HierarchicalLocationSelect';
@@ -16,22 +22,37 @@ import { LocationPickerMap } from '../map/LocationPickerMap';
 
 interface AdminProviderFormProps {
   existing?: ProviderProfile | null;
+  backendProvider?: AdminProviderProfileRow | null;
+  backendMode?: boolean;
+  backendCategories?: AdminProviderCategory[];
   onCancel: () => void;
   onSaved: (providerId: string) => void;
 }
 
 export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
   existing,
+  backendProvider = null,
+  backendMode = false,
+  backendCategories = [],
   onCancel,
   onSaved,
 }) => {
-  const { db, createProviderProfile, updateProviderProfile } = useApp();
-  const isEditing = Boolean(existing);
+  const { db, createProviderProfile, updateProviderProfile, pushToast } = useApp();
+  const isEditing = Boolean(existing || backendProvider);
+  const bp = backendProvider;
+  const categoryOptions = backendMode
+    ? backendCategories
+    : db.categories.map((c) => ({ id: c.id, name: c.isActive ? c.name : `${c.name} (disabled)`, slug: c.slug }));
 
-  const [fullNamePrivate, setFullNamePrivate] = useState(existing?.fullNamePrivate || '');
-  const [displayName, setDisplayName] = useState(existing?.displayName || '');
-  const [emailPrivate, setEmailPrivate] = useState(existing?.emailPrivate || '');
-  const [phonePrivatePlaceholder, setPhonePrivatePlaceholder] = useState('Private demo phone (never public)');
+  const [fullNamePrivate, setFullNamePrivate] = useState(
+    bp?.private_contact?.legal_name_private || existing?.fullNamePrivate || ''
+  );
+  const [displayName, setDisplayName] = useState(bp?.display_name || existing?.displayName || '');
+  const [emailPrivate, setEmailPrivate] = useState(
+    bp?.private_contact?.email_private || existing?.emailPrivate || ''
+  );
+  const [phonePrivate, setPhonePrivate] = useState(bp?.private_contact?.phone_number || '');
+  const [whatsappPrivate, setWhatsappPrivate] = useState(bp?.private_contact?.whatsapp_number || '');
 
   // Structured Kenya location hierarchy
   const initialCountyNode = existing && !existing.countyId
@@ -51,58 +72,92 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
     : null;
 
   const [countyId, setCountyId] = useState(
-    existing
+    bp
+      ? bp.county_id || ''
+      : existing
       ? existing.countyId || initialTownNode?.countyId || initialCountyNode?.id || ''
       : 'loc-county-nairobi'
   );
   const [townId, setTownId] = useState(
-    existing ? existing.townId || initialTownNode?.id || '' : 'loc-town-nairobi-nairobi'
+    bp ? bp.town_id || '' : existing ? existing.townId || initialTownNode?.id || '' : 'loc-town-nairobi-nairobi'
   );
-  const [neighbourhoodId, setNeighbourhoodId] = useState(existing?.neighbourhoodId || '');
-  const [city, setCity] = useState(existing?.city || 'Nairobi City');
-  const [neighborhood, setNeighborhood] = useState(existing?.neighborhood || '');
+  const [neighbourhoodId, setNeighbourhoodId] = useState(
+    bp ? bp.neighbourhood_id || '' : existing?.neighbourhoodId || ''
+  );
+  const [city, setCity] = useState(bp?.city || existing?.city || 'Nairobi City');
+  const [neighborhood, setNeighborhood] = useState(bp?.neighborhood || existing?.neighborhood || '');
   const [publicMapEnabled, setPublicMapEnabled] = useState(
-    existing ? existing.publicMapEnabled ?? hasValidCoordinates(existing.publicMapLatitude, existing.publicMapLongitude) : true
+    bp
+      ? Boolean(bp.public_map_enabled)
+      : existing
+      ? existing.publicMapEnabled ?? hasValidCoordinates(existing.publicMapLatitude, existing.publicMapLongitude)
+      : false
   );
   const [locationPrecision, setLocationPrecision] = useState<LocationPrecision>(
-    existing?.locationPrecision || 'neighbourhood'
+    (bp?.location_precision as LocationPrecision) || existing?.locationPrecision || 'town'
   );
   const [publicMapLatitude, setPublicMapLatitude] = useState<number | null>(
-    existing ? existing.publicMapLatitude ?? null : -1.2921
+    bp ? bp.public_map_latitude ?? null : existing ? existing.publicMapLatitude ?? null : -1.2921
   );
   const [publicMapLongitude, setPublicMapLongitude] = useState<number | null>(
-    existing ? existing.publicMapLongitude ?? null : 36.8219
+    bp ? bp.public_map_longitude ?? null : existing ? existing.publicMapLongitude ?? null : 36.8219
   );
 
-  const [tagline, setTagline] = useState(existing?.tagline || '');
-  const [description, setDescription] = useState(existing?.description || '');
-  const [experience, setExperience] = useState(existing?.experience || '');
-  const [interestsText, setInterestsText] = useState(existing?.interests.join(', ') || 'Dining, Art galleries, Events');
-  const [languagesText, setLanguagesText] = useState(existing?.languages.join(', ') || 'English, Kiswahili');
+  const [tagline, setTagline] = useState(bp?.tagline || existing?.tagline || '');
+  const [shortBio, setShortBio] = useState(bp?.short_bio || existing?.shortBio || '');
+  const [description, setDescription] = useState(bp?.description || existing?.description || '');
+  const [experience, setExperience] = useState(bp?.experience || existing?.experience || '');
+  const [interestsText, setInterestsText] = useState(
+    (bp?.interests || existing?.interests || []).join(', ') || 'Dining, Art galleries, Events'
+  );
+  const [languagesText, setLanguagesText] = useState(
+    (bp?.languages || existing?.languages || []).join(', ') || 'English, Kiswahili'
+  );
   const [categoryIds, setCategoryIds] = useState<string[]>(
-    existing?.categoryIds || db.categories.filter((c) => c.isActive).slice(0, 2).map((c) => c.id)
+    bp?.category_ids ||
+      existing?.categoryIds ||
+      (backendMode ? [] : db.categories.filter((c) => c.isActive).slice(0, 2).map((c) => c.id))
   );
-  const [hourlyRateKes, setHourlyRateKes] = useState(existing?.hourlyRateKes || 3500);
-  const [eventRateKes, setEventRateKes] = useState(existing?.eventRateKes || 12000);
+  const [hourlyRateKes, setHourlyRateKes] = useState(bp?.hourly_rate_kes ?? existing?.hourlyRateKes ?? 3500);
+  const [eventRateKes, setEventRateKes] = useState(bp?.event_rate_kes ?? existing?.eventRateKes ?? 0);
+  const [dailyRateKes, setDailyRateKes] = useState(bp?.daily_rate_kes ?? existing?.dailyRateKes ?? 0);
+  const [minimumBookingDuration, setMinimumBookingDuration] = useState(
+    bp?.minimum_booking_duration || existing?.minimumBookingDuration || '1 hour'
+  );
+  const [availableHours, setAvailableHours] = useState(bp?.available_hours || existing?.availableHours || '');
+  const [availableDays, setAvailableDays] = useState<string[]>(
+    bp?.available_days || existing?.availableDays || []
+  );
+  const [preferredArrangements, setPreferredArrangements] = useState(
+    bp?.preferred_booking_arrangements || existing?.preferredBookingArrangements || ''
+  );
   const [availabilityLabel, setAvailabilityLabel] = useState<ProviderProfile['availabilityLabel']>(
-    existing?.availabilityLabel || 'Available this week'
+    (bp?.availability_label as ProviderProfile['availabilityLabel']) || existing?.availabilityLabel || 'By request'
   );
-  const [avatarUrl, setAvatarUrl] = useState(existing?.avatarUrl || MEDIA_ASSETS.amara);
-  const [galleryUrls, setGalleryUrls] = useState<string[]>(existing?.galleryUrls || [MEDIA_ASSETS.amara]);
+  const [avatarUrl, setAvatarUrl] = useState(bp?.avatar_url || existing?.avatarUrl || '');
+  const [galleryUrls, setGalleryUrls] = useState<string[]>(
+    bp?.gallery_urls || existing?.galleryUrls || []
+  );
   const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>(
-    existing?.verificationStatus || 'unverified'
+    (bp?.verification_status as VerificationStatus) || existing?.verificationStatus || 'unverified'
   );
   const [listingStatus, setListingStatus] = useState<ListingStatus>(
-    existing?.listingStatus || 'published'
+    (bp?.listing_status as ListingStatus) || existing?.listingStatus || (backendMode ? 'unpublished' : 'published')
   );
   const [consentStatus, setConsentStatus] = useState<ConsentStatus>(
-    existing?.consentStatus || 'granted'
+    (bp?.consent_status as ConsentStatus) || existing?.consentStatus || 'granted'
   );
-  const [claimInvited, setClaimInvited] = useState(Boolean(existing?.claimInvited));
+  const [claimInvited, setClaimInvited] = useState(
+    Boolean(bp?.claim_status === 'invited' || existing?.claimInvited)
+  );
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const toggleCat = (id: string) =>
     setCategoryIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const toggleDay = (day: string) =>
+    setAvailableDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]));
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'gallery') => {
     const files = Array.from(e.target.files || []);
@@ -118,19 +173,118 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!fullNamePrivate.trim() || !displayName.trim()) {
       setError('Full name and display name are required.');
+      return;
+    }
+    if (categoryIds.length === 0) {
+      setError('Select at least one service category.');
       return;
     }
     if (listingStatus === 'published' && consentStatus !== 'granted') {
       setError('Explicit provider consent is required before publishing an administrator-managed profile.');
       return;
     }
+    if (emailPrivate.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailPrivate.trim())) {
+      setError('Enter a valid email address or leave it blank.');
+      return;
+    }
     setError('');
 
     const validCoords = hasValidCoordinates(publicMapLatitude, publicMapLongitude);
+    const interests = interestsText.split(',').map((s) => s.trim()).filter(Boolean);
+    const languages = languagesText.split(',').map((s) => s.trim()).filter(Boolean);
+
+    if (backendMode) {
+      setSaving(true);
+      let result;
+      if (bp) {
+        result = await updateAdminProvider({
+          providerId: bp.id,
+          updates: {
+            display_name: displayName.trim(),
+            city: city.trim(),
+            neighborhood: neighborhood.trim(),
+            county_id: countyId || null,
+            town_id: townId || null,
+            neighbourhood_id: neighbourhoodId || null,
+            public_map_enabled: publicMapEnabled && validCoords,
+            public_map_latitude: validCoords ? publicMapLatitude : null,
+            public_map_longitude: validCoords ? publicMapLongitude : null,
+            location_precision: locationPrecision,
+            tagline: tagline.trim(),
+            short_bio: shortBio.trim(),
+            description: description.trim(),
+            experience: experience.trim(),
+            interests,
+            languages,
+            hourly_rate_kes: Number(hourlyRateKes) || 0,
+            event_rate_kes: Number(eventRateKes) || 0,
+            daily_rate_kes: Number(dailyRateKes) || 0,
+            minimum_booking_duration: minimumBookingDuration.trim(),
+            available_days: availableDays,
+            available_hours: availableHours.trim(),
+            preferred_booking_arrangements: preferredArrangements.trim(),
+            availability_label: availabilityLabel,
+            is_available_now: availabilityLabel !== 'By request',
+          },
+          contacts: {
+            legal_name_private: fullNamePrivate.trim(),
+            email_private: emailPrivate.trim(),
+            phone_number: phonePrivate.trim(),
+            whatsapp_number: whatsappPrivate.trim(),
+          },
+          categoryIds,
+        });
+      } else {
+        result = await createAdminProvider({
+          consentConfirmed: true,
+          fullNamePrivate: fullNamePrivate.trim(),
+          displayName: displayName.trim(),
+          emailPrivate: emailPrivate.trim(),
+          phonePrivate: phonePrivate.trim(),
+          whatsappPrivate: whatsappPrivate.trim(),
+          city: city.trim(),
+          neighborhood: neighborhood.trim(),
+          countyId: countyId || undefined,
+          townId: townId || undefined,
+          neighbourhoodId: neighbourhoodId || undefined,
+          publicMapEnabled: publicMapEnabled && validCoords,
+          publicMapLatitude: validCoords ? publicMapLatitude : null,
+          publicMapLongitude: validCoords ? publicMapLongitude : null,
+          locationPrecision,
+          tagline: tagline.trim(),
+          shortBio: shortBio.trim(),
+          description: description.trim(),
+          experience: experience.trim(),
+          interests,
+          languages,
+          categoryIds,
+          hourlyRateKes: Number(hourlyRateKes) || 0,
+          eventRateKes: Number(eventRateKes) || 0,
+          dailyRateKes: Number(dailyRateKes) || 0,
+          minimumBookingDuration: minimumBookingDuration.trim(),
+          availableDays,
+          availableHours: availableHours.trim(),
+          preferredBookingArrangements: preferredArrangements.trim(),
+          availabilityLabel,
+          isAvailableNow: availabilityLabel !== 'By request',
+          listingStatus,
+        });
+      }
+      setSaving(false);
+      if (!result.ok) {
+        setError(result.error.message);
+        return;
+      }
+      pushToast('success', bp ? 'Provider profile updated' : 'Provider profile created', 'Saved to the hosted backend. No provider login account was created.');
+      onSaved(result.data.id);
+      return;
+    }
+
     const payload = {
       fullNamePrivate: fullNamePrivate.trim(),
       displayName: displayName.trim(),
@@ -145,21 +299,21 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
       publicMapLongitude: validCoords ? publicMapLongitude : null,
       locationPrecision,
       tagline: tagline.trim() || `${city} companion for social events and dining.`,
+      shortBio: shortBio.trim(),
       description:
         description.trim() ||
-        'Administrator-managed demonstration listing created with provider permission.',
+        'Administrator-managed listing created with provider permission.',
       experience: experience.trim() || 'Independent adult companion.',
-      interests: interestsText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-      languages: languagesText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
+      interests,
+      languages,
       categoryIds,
       hourlyRateKes: Number(hourlyRateKes) || 3000,
       eventRateKes: Number(eventRateKes) || 10000,
+      dailyRateKes: Number(dailyRateKes) || 0,
+      minimumBookingDuration: minimumBookingDuration.trim(),
+      availableDays,
+      availableHours: availableHours.trim(),
+      preferredBookingArrangements: preferredArrangements.trim(),
       availabilityLabel,
       isAvailableNow: availabilityLabel !== 'By request',
       avatarUrl,
@@ -254,10 +408,20 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#262626] mb-1">Phone number (private demo field)</label>
+            <label className="block text-xs font-semibold text-[#262626] mb-1">Phone number (private)</label>
             <input
-              value={phonePrivatePlaceholder}
-              onChange={(e) => setPhonePrivatePlaceholder(e.target.value)}
+              value={phonePrivate}
+              onChange={(e) => setPhonePrivate(e.target.value)}
+              placeholder="e.g. 0712345678"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#262626] mb-1">WhatsApp number (private)</label>
+            <input
+              value={whatsappPrivate}
+              onChange={(e) => setWhatsappPrivate(e.target.value)}
+              placeholder="Leave blank to use the phone number"
               className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
             />
           </div>
@@ -373,7 +537,13 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
           />
         </div>
 
-        {/* Photo selection */}
+        {/* Photo selection (backend binary media is postponed until R2 is connected) */}
+        {backendMode ? (
+          <div className="rounded-lg border border-[#DBDBDB] bg-[#FAFAFA] px-4 py-3 text-xs text-[#737373]">
+            Photo and video binaries are not uploaded yet. Cloudflare R2 will be connected separately.
+            The administrator can still edit listing text, rates, categories and publication status.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-[#262626]">Profile photograph</p>
@@ -414,6 +584,7 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Descriptions & Categories */}
         <div className="space-y-4">
@@ -422,13 +593,17 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
             <input value={tagline} onChange={(e) => setTagline(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
           </div>
           <div>
+            <label className="block text-xs font-semibold text-[#262626] mb-1">Short professional biography</label>
+            <textarea rows={2} value={shortBio} onChange={(e) => setShortBio(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
+          </div>
+          <div>
             <label className="block text-xs font-semibold text-[#262626] mb-1">Profile description</label>
             <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
           </div>
           <div>
             <p className="text-xs font-semibold text-[#262626] mb-2">Categories (synced from Category Manager)</p>
             <div className="flex flex-wrap gap-2">
-              {db.categories.map((cat) => (
+              {categoryOptions.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
@@ -439,7 +614,7 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
                       : 'bg-[#FAFAFA] border-[#DBDBDB] text-[#262626]'
                   }`}
                 >
-                  {cat.name}{!cat.isActive ? ' (disabled)' : ''}
+                  {cat.name}
                 </button>
               ))}
             </div>
@@ -457,6 +632,18 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
             <input type="number" value={eventRateKes} onChange={(e) => setEventRateKes(Number(e.target.value))} className="w-full px-3 py-2 font-mono-num text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
           </div>
           <div>
+            <label className="block text-xs font-semibold text-[#262626] mb-1">Daily rate (KES)</label>
+            <input type="number" value={dailyRateKes} onChange={(e) => setDailyRateKes(Number(e.target.value))} className="w-full px-3 py-2 font-mono-num text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#262626] mb-1">Minimum booking duration</label>
+            <input value={minimumBookingDuration} onChange={(e) => setMinimumBookingDuration(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#262626] mb-1">Available hours</label>
+            <input value={availableHours} onChange={(e) => setAvailableHours(e.target.value)} placeholder="e.g. 10:00 - 22:00" className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
+          </div>
+          <div>
             <label className="block text-xs font-semibold text-[#262626] mb-1">Availability</label>
             <select value={availabilityLabel} onChange={(e) => setAvailabilityLabel(e.target.value as ProviderProfile['availabilityLabel'])} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]">
               <option value="Available this week">Available this week</option>
@@ -464,15 +651,38 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
               <option value="By request">By request</option>
             </select>
           </div>
+          <div className="sm:col-span-3">
+            <p className="text-xs font-semibold text-[#262626] mb-1.5">Available days</p>
+            <div className="flex flex-wrap gap-1.5">
+              {['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((day) => (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => toggleDay(day)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border capitalize ${
+                    availableDays.includes(day)
+                      ? 'bg-[#262626] border-[#262626] text-white'
+                      : 'bg-[#FAFAFA] border-[#DBDBDB] text-[#262626]'
+                  }`}
+                >
+                  {day}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-semibold text-[#262626] mb-1">Preferred booking arrangements</label>
+            <input value={preferredArrangements} onChange={(e) => setPreferredArrangements(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]" />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#262626] mb-1">Verification status</label>
-            <select value={verificationStatus} onChange={(e) => setVerificationStatus(e.target.value as VerificationStatus)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]">
+            <select value={verificationStatus} disabled={backendMode} onChange={(e) => setVerificationStatus(e.target.value as VerificationStatus)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA] disabled:opacity-70">
               <option value="unverified">Unverified (default)</option>
               <option value="pending_review">Pending ID review</option>
-              <option value="verified">Verified (after review)</option>
+              <option value="verified">Verified (after documented review)</option>
             </select>
           </div>
           <div>
@@ -519,8 +729,18 @@ export const AdminProviderForm: React.FC<AdminProviderFormProps> = ({
           <button type="button" onClick={onCancel} className="px-4 py-2.5 rounded-lg text-sm font-medium text-[#737373] hover:text-[#262626]">
             Cancel
           </button>
-          <button type="submit" className="px-6 py-2.5 rounded-lg text-sm font-semibold ig-gradient text-white hover:brightness-95">
-            {isEditing ? 'Save listing updates' : 'Save & publish managed profile'}
+          <button type="submit" disabled={saving} className="px-6 py-2.5 rounded-lg text-sm font-semibold ig-gradient text-white hover:brightness-95 disabled:opacity-60">
+            {saving
+              ? 'Saving…'
+              : backendMode
+              ? isEditing
+                ? 'Save provider profile'
+                : listingStatus === 'published'
+                ? 'Create & publish provider profile'
+                : 'Create provider profile'
+              : isEditing
+              ? 'Save listing updates'
+              : 'Save managed profile'}
           </button>
         </div>
       </div>

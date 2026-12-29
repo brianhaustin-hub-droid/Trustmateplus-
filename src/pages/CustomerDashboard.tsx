@@ -15,7 +15,7 @@ import { DashboardShell, DashboardNavItem } from '../components/layout/Dashboard
 import { ProviderCard } from '../components/ui/ProviderCard';
 import { WhatsAppIcon } from '../components/ui/Icons';
 import { formatKes, formatRelativeDate, formatShortDate } from '../utils/format';
-import { KENYAN_CITIES } from '../services/storage';
+import { AccountManagementPanel } from '../components/account/AccountManagementPanel';
 
 export const CustomerDashboard: React.FC = () => {
   const {
@@ -23,24 +23,20 @@ export const CustomerDashboard: React.FC = () => {
     currentUser,
     navigate,
     updateBookingStatus,
-    updateUserProfile,
     markNotificationRead,
     markAllNotificationsRead,
     openContactUnlock,
   } = useApp();
 
   const [tab, setTab] = useState('overview');
-  const [fullName, setFullName] = useState(currentUser?.fullName || '');
-  const [displayName, setDisplayName] = useState(currentUser?.displayName || '');
-  const [city, setCity] = useState(currentUser?.city || 'Nairobi');
 
   if (!currentUser) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
         <h1 className="font-display text-2xl font-semibold text-[#262626]">Sign in required</h1>
         <p className="text-sm text-[#737373] leading-relaxed">
-          No account is needed to browse listings. Secure account authentication is currently being
-          configured for optional saved items, bookings, and unlocked contact history.
+          No account is needed to browse listings. Sign in to manage your account, saved items,
+          bookings, and unlocked contact history.
         </p>
         <button
           type="button"
@@ -362,54 +358,7 @@ export const CustomerDashboard: React.FC = () => {
         </div>
       )}
 
-      {tab === 'settings' && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            updateUserProfile({ fullName, displayName, city });
-          }}
-          className="bg-white rounded-xl border border-[#DBDBDB] p-6 max-w-xl space-y-4"
-        >
-          <div>
-            <label htmlFor="cust-full" className="block text-xs font-semibold text-[#262626] mb-1">Full name</label>
-            <input
-              id="cust-full"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
-            />
-          </div>
-          <div>
-            <label htmlFor="cust-disp" className="block text-xs font-semibold text-[#262626] mb-1">Display name</label>
-            <input
-              id="cust-disp"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
-            />
-          </div>
-          <div>
-            <label htmlFor="cust-city" className="block text-xs font-semibold text-[#262626] mb-1">City</label>
-            <select
-              id="cust-city"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
-            >
-              {KENYAN_CITIES.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </div>
-          <p className="text-xs text-[#737373]">Email: {currentUser.email} · Demo role: {currentUser.role}</p>
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-[#262626] text-white"
-          >
-            Save account settings
-          </button>
-        </form>
-      )}
+      {tab === 'settings' && <AccountManagementPanel />}
     </DashboardShell>
   );
 };

@@ -2,19 +2,26 @@ export type UserRole = 'customer' | 'provider' | 'admin';
 
 export type AccountStatus = 'active' | 'suspended';
 
+export type AuthMethod = 'email' | 'username_phone' | 'google';
+
 export interface User {
   id: string;
   fullName: string;
   displayName: string;
   email: string;
   role: UserRole;
+  roles?: UserRole[];
   status: AccountStatus;
   city?: string;
-  phonePrivate?: string; // Demo only; never exposed publicly
-  authProvider: 'email' | 'google_demo';
+  phonePrivate?: string; // Private account setting; never exposed publicly
+  username?: string | null;
+  authProvider: 'email' | 'google_demo' | 'username_phone' | 'google';
+  authMethod?: AuthMethod;
+  mustChangePassword?: boolean;
+  linkedProviderId?: string;
+  deactivationRequestedAt?: string | null;
   createdAt: string;
   isDemo: boolean;
-  linkedProviderId?: string;
 }
 
 export interface Category {
@@ -31,7 +38,7 @@ export interface Category {
 
 export type VerificationStatus = 'unverified' | 'pending_review' | 'verified';
 export type ListingStatus = 'draft' | 'published' | 'unpublished' | 'suspended';
-export type ApplicationStatus = 'pending_review' | 'approved' | 'rejected' | 'more_info_required';
+export type ApplicationStatus = 'pending_review' | 'approved' | 'rejected' | 'more_info_required' | 'archived';
 export type ConsentStatus = 'pending' | 'granted' | 'revoked';
 
 export type LocationLevel = 'county' | 'town' | 'neighbourhood';
@@ -151,6 +158,17 @@ export interface ProviderProfile {
   isAvailableNow: boolean;
   profileViews: number;
   responseTimeLabel: string;
+  shortBio?: string;
+  minimumBookingDuration?: string;
+  dailyRateKes?: number;
+  additionalRates?: Array<{ label: string; amountKes: number }>;
+  availableDays?: string[];
+  availableHours?: string;
+  preferredBookingArrangements?: string;
+  ownershipType?: 'administrator_managed' | 'provider_account';
+  sourceApplicationId?: string | null;
+  archivedAt?: string | null;
+  deletionRequestedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   isDemo: boolean;
@@ -167,28 +185,45 @@ export interface ProviderProfile {
 
 export interface ProviderApplication {
   id: string;
+  reference?: string;
   userId?: string;
   fullName: string;
   displayName: string;
-  email: string;
+  email?: string;
   phonePrivate: string;
+  whatsappPrivate?: string;
   city: string;
   neighborhood?: string;
   countyId?: string;
   townId?: string;
   neighbourhoodId?: string;
   categoryIds: string[];
+  shortBio?: string;
   description: string;
+  interests?: string[];
+  languages?: string[];
   hourlyRateKes: number;
   eventRateKes: number;
+  dailyRateKes?: number;
+  minimumBookingDuration?: string;
+  additionalRates?: Array<{ label: string; amountKes: number }>;
+  availableDays?: string[];
+  availableHours?: string;
+  preferredBookingArrangements?: string;
   availabilityNotes: string;
   avatarUrl: string;
   galleryUrls: string[];
   consentConfirmed: boolean;
   adultConfirmed: boolean;
+  publicationConsent?: boolean;
+  platformRulesConfirmed?: boolean;
+  mediaRightsConfirmed?: boolean;
   contactVerificationStatus?: VerificationStatus;
   status: ApplicationStatus;
   adminNotes?: string;
+  internalNotes?: string;
+  archivedAt?: string | null;
+  source?: string;
   submittedAt: string;
   reviewedAt?: string;
   linkedProviderId?: string;
@@ -313,8 +348,12 @@ export interface ToastMessage {
  * PHASE 2: ADMIN-CONTROLLED MEDIA, VIDEO & HOSTING ADAPTER TYPES
  * ============================================================================ */
 
-export type VideoHostingProvider = 'local_demo' | 'filemoon' | 'bunny_stream';
-export type ImageHostingProvider = 'local_demo' | 'bunny_storage';
+// Cloudflare R2 is the exclusive planned file-storage provider.
+// 'local_demo' stays for in-browser previews only until R2 is connected.
+export type VideoHostingProvider = 'local_demo' | 'r2_public';
+export type ImageHostingProvider = 'local_demo' | 'r2_public';
+export type MediaStorageProvider = 'cloudflare_r2';
+export type MediaStorageTier = 'public' | 'private';
 
 export type MediaUploadStatus = 'queued' | 'uploading' | 'processing' | 'ready' | 'failed';
 
@@ -346,10 +385,10 @@ export interface VideoAsset {
   description: string;
   categoryId: string; // References admin-created VideoCategory.id (empty string if unassigned)
   thumbnailUrl: string;
-  playbackUrl: string; // Temporary browser blob/object URL in demo mode or future hosted URL
-  embedUrl: string; // Future FileMoon / Bunny Stream iframe embed URL
+  playbackUrl: string; // Temporary browser blob/object URL in demo mode or future R2 delivery URL
+  embedUrl: string; // Reserved for a future streaming provider; empty for direct R2 MP4 playback
   hostingProvider: VideoHostingProvider;
-  remoteAssetId: string; // Future remote video ID on FileMoon / Bunny Stream
+  remoteAssetId: string; // R2 object key once Cloudflare R2 is connected
   duration: string; // e.g. "0:42" or formatted length
   fileSize: number; // bytes
   fileName: string;
@@ -392,7 +431,7 @@ export type StorageConnectionStatus =
   | 'error';
 
 export interface HostingServiceInfo {
-  id: 'filemoon' | 'bunny_stream' | 'bunny_storage';
+  id: 'r2_public' | 'r2_private';
   name: string;
   role: string;
   website: string;
@@ -401,12 +440,30 @@ export interface HostingServiceInfo {
   backendRequirements: string[];
 }
 
+export interface StorageUsageSummary {
+  totalBytes: number;
+  publicBytes: number;
+  privateBytes: number;
+  imageCount: number;
+  videoCount: number;
+  uploadOperations: number;
+  readOperations: number;
+  failedUploads: number;
+  updatedAt: string;
+}
+
 export interface StorageSettings {
+  storageProvider: MediaStorageProvider;
   primaryVideoHost: VideoHostingProvider;
   secondaryVideoHost: VideoHostingProvider;
   imageStorageHost: ImageHostingProvider;
   acceptedVideoFormats: string[];
   maxVideoSizeMb: number;
   requireConsentForPublish: boolean;
+  /** Initial Cloudflare R2 Standard free allowance in GB. No automatic purchase. */
+  quotaGb: number;
+  /** Usage warning thresholds as percentages of the quota. */
+  warningThresholdsPercent: number[];
+  usage: StorageUsageSummary;
   services: HostingServiceInfo[];
 }

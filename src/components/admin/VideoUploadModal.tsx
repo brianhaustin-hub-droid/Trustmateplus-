@@ -280,7 +280,7 @@ export const VideoUploadModal: React.FC<VideoUploadModalProps> = ({
           ? 'Edit video details'
           : 'Add new video'
       }
-      subtitle="Simulated frontend upload only — no remote upload occurs until FileMoon or Bunny Stream is connected."
+      subtitle="Local preview upload only — no remote upload occurs until Cloudflare R2 is connected through the backend."
       maxWidthClass="max-w-2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -394,8 +394,7 @@ export const VideoUploadModal: React.FC<VideoUploadModalProps> = ({
                   className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
                 >
                   <option value="local_demo">Local demo mode (active)</option>
-                  <option value="filemoon">FileMoon (planned primary — not connected)</option>
-                  <option value="bunny_stream">Bunny Stream (planned secondary — not connected)</option>
+                  <option value="r2_public">Cloudflare R2 public bucket (planned — not connected)</option>
                 </select>
               </div>
             </div>

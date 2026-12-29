@@ -22,19 +22,55 @@ import {
 import { SupportPage } from './pages/SupportPage';
 import {
   AdminLoginPage,
+  AuthCallbackPage,
+  ChangePasswordPage,
   ForgotPasswordPage,
   GoogleAuthDemoPage,
   LoginPage,
   RegisterPage,
+  ResetPasswordPage,
 } from './pages/AuthPages';
 import { BecomeProviderPage } from './pages/BecomeProviderPage';
 import { CustomerDashboard } from './pages/CustomerDashboard';
 import { ProviderDashboard } from './pages/ProviderDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { AccountPage } from './pages/AccountPage';
 
 const RouterView: React.FC = () => {
-  const { route } = useApp();
+  const { route, authReady, currentUser, mustChangePassword } = useApp();
   const cleanPath = route.split('?')[0] || '/';
+
+  const isProtectedPath =
+    cleanPath === '/dashboard/customer' ||
+    cleanPath.startsWith('/dashboard/customer/') ||
+    cleanPath === '/dashboard/provider' ||
+    cleanPath.startsWith('/dashboard/provider/') ||
+    cleanPath === '/account' ||
+    cleanPath.startsWith('/account/') ||
+    ((cleanPath === '/admin' || cleanPath.startsWith('/admin/')) && cleanPath !== '/admin/login');
+
+  // Wait for the Supabase session check before showing protected screens.
+  if (isProtectedPath && !authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA] text-sm text-[#737373]">
+        Checking your session…
+      </div>
+    );
+  }
+
+  // Forced password change: no dashboard or account access until the server
+  // confirms the password update and clears must_change_password.
+  if (isProtectedPath && currentUser && mustChangePassword) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#FAFAFA]">
+        <Navbar />
+        <main className="flex-1">
+          <ChangePasswordPage />
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   // Dashboard full-viewport routes (no public navbar/footer)
   if (cleanPath === '/dashboard/customer' || cleanPath.startsWith('/dashboard/customer/')) {
@@ -112,6 +148,14 @@ const RouterView: React.FC = () => {
     page = <GoogleAuthDemoPage />;
   } else if (cleanPath === '/auth/forgot-password') {
     page = <ForgotPasswordPage />;
+  } else if (cleanPath === '/auth/reset-password') {
+    page = <ResetPasswordPage />;
+  } else if (cleanPath === '/auth/change-password') {
+    page = <ChangePasswordPage />;
+  } else if (cleanPath === '/auth/callback') {
+    page = <AuthCallbackPage />;
+  } else if (cleanPath === '/account' || cleanPath.startsWith('/account/')) {
+    page = <AccountPage />;
   }
 
   return (

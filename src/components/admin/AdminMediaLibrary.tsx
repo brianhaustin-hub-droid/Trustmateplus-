@@ -54,7 +54,7 @@ export const AdminMediaLibrary: React.FC<AdminMediaLibraryProps> = ({ onOpenVide
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | MediaModerationStatus>('all');
-  const [hostFilter, setHostFilter] = useState<'all' | 'local_demo' | 'filemoon' | 'bunny_stream' | 'bunny_storage'>('all');
+  const [hostFilter, setHostFilter] = useState<'all' | 'local_demo' | 'r2_public'>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
 
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -205,7 +205,7 @@ export const AdminMediaLibrary: React.FC<AdminMediaLibraryProps> = ({ onOpenVide
             {MEDIA_UNAVAILABLE_MESSAGE}
           </span>
           <span className="shrink-0 font-medium text-[#612500]">
-            Planned: FileMoon / Bunny Stream
+            Planned: Cloudflare R2
           </span>
         </div>
       )}
@@ -281,9 +281,7 @@ export const AdminMediaLibrary: React.FC<AdminMediaLibraryProps> = ({ onOpenVide
           >
             <option value="all">All hosts</option>
             <option value="local_demo">Local demo</option>
-            <option value="filemoon">FileMoon</option>
-            <option value="bunny_stream">Bunny Stream</option>
-            <option value="bunny_storage">Bunny Storage</option>
+            <option value="r2_public">Cloudflare R2 (public)</option>
           </select>
           <select
             value={sortOrder}

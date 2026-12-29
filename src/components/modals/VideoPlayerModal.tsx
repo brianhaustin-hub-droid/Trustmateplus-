@@ -135,7 +135,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               <AlertCircle className="w-4 h-4 text-[#E1306C] shrink-0 mt-0.5" />
               <span>
                 Remote ID: <span className="font-mono-num text-[#262626]">{video.remoteAssetId || '—'}</span> ·
-                Playback uses browser-local preview until FileMoon or Bunny Stream is connected on the backend.
+                Playback uses browser-local preview until Cloudflare R2 is connected through the backend.
               </span>
             </div>
           )}

@@ -30,21 +30,29 @@ import {
   AppDatabase,
   loadDatabase,
   loadGuestSessionId,
-  loadSessionUserId,
   resetDatabase,
   saveDatabase,
-  saveSessionUserId,
 } from '../services/storage';
 import { requestContactUnlockPayment } from '../services/paymentService';
 import {
-  AUTH_CONFIGURED,
-  AUTH_UNAVAILABLE_MESSAGE,
   BOOKING_BACKEND_CONFIGURED,
   BOOKING_UNAVAILABLE_MESSAGE,
   PAYMENT_CONFIGURED,
   PAYMENT_UNAVAILABLE_MESSAGE,
 } from '../config/runtime';
+import {
+  fetchCurrentUser,
+  handleAuthCallbackFromUrl,
+  signOut as signOutAuth,
+  updateOwnProfile,
+} from '../services/authService';
+import { supabase } from '../services/supabase';
 import { deleteMedia } from '../services/mediaStorageService';
+import {
+  fetchPublishedProviderProfiles,
+  submitPublicProviderApplication,
+  type PublicApplicationInput,
+} from '../services/providerOnboardingService';
 import {
   buildDedupKey,
   mergeAndNormalizeLocations,
@@ -94,12 +102,12 @@ interface AppContextValue {
   openReportModal: (targetType: 'provider' | 'user', targetId: string, targetName: string) => void;
   closeReportModal: () => void;
 
-  // Auth (honestly unavailable until secure backend auth is configured)
-  loginWithEmailDemo: (email: string, password: string, expectedRole?: 'admin' | 'any') => { ok: boolean; error?: string; user?: User };
-  registerWithEmailDemo: (params: { fullName: string; email: string; city: string; role: 'customer' | 'provider' }) => { ok: boolean; error?: string; user?: User };
-  loginWithGoogleDemo: (params: { fullName: string; email: string; role: 'customer' | 'provider' }) => User | null;
-  logout: () => void;
-  updateUserProfile: (updates: Partial<Pick<User, 'fullName' | 'displayName' | 'city' | 'phonePrivate'>>) => void;
+  // Real Supabase Auth state (roles come from user_roles, never localStorage)
+  authReady: boolean;
+  mustChangePassword: boolean;
+  refreshAuth: () => Promise<void>;
+  logout: () => Promise<void>;
+  updateUserProfile: (updates: Partial<Pick<User, 'fullName' | 'displayName' | 'city' | 'phonePrivate'>>) => Promise<{ ok: boolean; error?: string }>;
 
   // Derived helpers
   activeCategories: Category[];
@@ -131,10 +139,13 @@ interface AppContextValue {
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
 
-  // Provider Applications
-  submitProviderApplication: (app: Omit<ProviderApplication, 'id' | 'status' | 'submittedAt' | 'isDemo'>) => ProviderApplication | null;
+  // Provider Applications (public, no account required)
+  submitProviderApplication: (
+    app: PublicApplicationInput
+  ) => Promise<{ ok: boolean; reference?: string; error?: string }>;
   reviewApplication: (appId: string, status: ApplicationStatus, adminNotes?: string) => void;
   createListingFromApplication: (appId: string, publishImmediately: boolean) => ProviderProfile | null;
+  refreshBackendProviders: () => Promise<void>;
 
   // Provider & Admin Listing CRUD
   createProviderProfile: (profile: Omit<ProviderProfile, 'id' | 'createdAt' | 'updatedAt' | 'profileViews' | 'isDemo' | 'availabilityCalendar' | 'demoContactLabel'> & { availabilityCalendar?: AvailabilitySlot[] }) => ProviderProfile;
@@ -149,9 +160,7 @@ interface AppContextValue {
   deleteCategory: (catId: string) => void;
   moveCategoryOrder: (catId: string, direction: 'up' | 'down') => void;
 
-  // Admin Users / Content / Settings
-  toggleUserStatus: (userId: string) => void;
-  updateUserRole: (userId: string, role: User['role']) => void;
+  // Admin Content / Settings
   updateContent: (updates: Partial<SiteContent>) => void;
   updateSettings: (updates: Partial<PlatformSettings>) => void;
   resolveReport: (reportId: string) => void;
@@ -206,7 +215,8 @@ const getCurrentHashRoute = (): string => {
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<AppDatabase>(() => loadDatabase());
-  const [sessionUserId, setSessionUserId] = useState<string | null>(() => loadSessionUserId());
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [guestSessionId] = useState<string>(() => loadGuestSessionId());
   const [authReturnTo, setAuthReturnToState] = useState<string | null>(null);
   const [route, setRoute] = useState<string>(() => getCurrentHashRoute());
@@ -243,10 +253,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveDatabase(db);
   }, [db]);
 
-  // Persist session user id
+  // Load published provider profiles created through the hosted backend so
+  // they appear in the marketplace, map and public profile pages.
   useEffect(() => {
-    saveSessionUserId(sessionUserId);
-  }, [sessionUserId]);
+    void refreshBackendProviders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Clear the old prototype demo session key if present. Real sessions live
+  // in Supabase Auth storage; roles never come from localStorage.
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem('trustmateplus_demo_session_user_id');
+    } catch {
+      // Ignore storage errors.
+    }
+  }, []);
 
   // Hash router listener
   useEffect(() => {
@@ -280,10 +302,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const currentUser = useMemo(() => {
-    if (!AUTH_CONFIGURED || !sessionUserId) return null;
-    return db.users.find((u) => u.id === sessionUserId) || null;
-  }, [db.users, sessionUserId]);
+  const refreshAuth = useCallback(async () => {
+    const res = await fetchCurrentUser();
+    if (res.ok) {
+      setAuthUser(res.data);
+    } else {
+      setAuthUser(null);
+      if (res.error.code !== 'AUTH_NOT_CONFIGURED') {
+        pushToast('error', 'Account unavailable', res.error.message);
+      }
+    }
+  }, [pushToast]);
+
+  // Detect and restore the Supabase session on page load, complete auth
+  // callbacks (email verification, recovery, future Google OAuth), and follow
+  // sign-in/sign-out/refresh events.
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const callback = await handleAuthCallbackFromUrl();
+      if (!active) return;
+      if (!callback.ok) {
+        pushToast('error', 'Sign-in link problem', callback.error.message);
+      } else if (callback.data?.recovery) {
+        navigate('/auth/reset-password');
+      } else if (callback.data?.user) {
+        setAuthUser(callback.data.user);
+        pushToast('success', 'Email verified', 'Your account is ready.');
+      }
+      const res = await fetchCurrentUser();
+      if (!active) return;
+      if (res.ok) {
+        setAuthUser(res.data);
+      } else {
+        setAuthUser(null);
+        if (res.error.code !== 'AUTH_NOT_CONFIGURED') {
+          pushToast('error', 'Account unavailable', res.error.message);
+        }
+      }
+      setAuthReady(true);
+    })();
+
+    const subscription = supabase?.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setAuthUser(null);
+        return;
+      }
+      // Defer Supabase calls out of the auth callback lock.
+      setTimeout(() => {
+        if (active) void refreshAuth();
+      }, 0);
+    });
+
+    return () => {
+      active = false;
+      subscription?.data.subscription.unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const currentUser = authUser;
+  const mustChangePassword = Boolean(authUser?.mustChangePassword);
 
   const activeCategories = useMemo(
     () => [...db.categories].filter((c) => c.isActive).sort((a, b) => a.displayOrder - b.displayOrder),
@@ -360,53 +439,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setReportModal((prev) => ({ ...prev, isOpen: false }));
   }, []);
 
-  // Auth actions — fail closed honestly until real backend auth is configured
-  const loginWithEmailDemo = useCallback(
-    (_email: string, _password: string, _expectedRole: 'admin' | 'any' = 'any') => {
-      if (!AUTH_CONFIGURED) {
-        pushToast('info', 'Authentication unavailable', AUTH_UNAVAILABLE_MESSAGE);
-        return { ok: false, error: AUTH_UNAVAILABLE_MESSAGE };
-      }
-      return { ok: false, error: AUTH_UNAVAILABLE_MESSAGE };
-    },
-    [pushToast]
-  );
-
-  const registerWithEmailDemo = useCallback(
-    (_params: { fullName: string; email: string; city: string; role: 'customer' | 'provider' }) => {
-      if (!AUTH_CONFIGURED) {
-        pushToast('info', 'Registration unavailable', AUTH_UNAVAILABLE_MESSAGE);
-        return { ok: false, error: AUTH_UNAVAILABLE_MESSAGE };
-      }
-      return { ok: false, error: AUTH_UNAVAILABLE_MESSAGE };
-    },
-    [pushToast]
-  );
-
-  const loginWithGoogleDemo = useCallback(
-    (_params: { fullName: string; email: string; role: 'customer' | 'provider' }) => {
-      pushToast('info', 'Authentication unavailable', AUTH_UNAVAILABLE_MESSAGE);
-      return null;
-    },
-    [pushToast]
-  );
-
-  const logout = useCallback(() => {
-    setSessionUserId(null);
+  // Auth actions use real Supabase Auth.
+  const logout = useCallback(async () => {
+    await signOutAuth('local');
+    setAuthUser(null);
     pushToast('info', 'Signed out', 'You are browsing TrustMatePlus publicly.');
-    if (route.startsWith('/dashboard') || (route.startsWith('/admin') && route !== '/admin/login')) {
+    if (route.startsWith('/dashboard') || route.startsWith('/account') || (route.startsWith('/admin') && route !== '/admin/login')) {
       navigate('/');
     }
   }, [navigate, pushToast, route]);
 
   const updateUserProfile = useCallback(
-    (updates: Partial<Pick<User, 'fullName' | 'displayName' | 'city' | 'phonePrivate'>>) => {
-      if (!currentUser) return;
-      setDb((prev) => ({
-        ...prev,
-        users: prev.users.map((u) => (u.id === currentUser.id ? { ...u, ...updates } : u)),
-      }));
-      pushToast('success', 'Profile updated', 'Your demo account settings have been saved.');
+    async (updates: Partial<Pick<User, 'fullName' | 'displayName' | 'city' | 'phonePrivate'>>) => {
+      if (!currentUser) return { ok: false, error: 'Sign in required.' };
+      const res = await updateOwnProfile(updates);
+      if (!res.ok) {
+        pushToast('error', 'Profile update failed', res.error.message);
+        return { ok: false, error: res.error.message };
+      }
+      if (res.data.user) setAuthUser(res.data.user);
+      pushToast('success', 'Profile updated', 'Your account details have been saved.');
+      return { ok: true };
     },
     [currentUser, pushToast]
   );
@@ -664,37 +717,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   }, [currentUser]);
 
-  // Applications (authentication REQUIRED for listing owners)
+  // Public provider applications go through the Edge Function. No account is
+  // created, no email is required, and the visitor does not need to sign in.
   const submitProviderApplication = useCallback(
-    (appData: Omit<ProviderApplication, 'id' | 'status' | 'submittedAt' | 'isDemo'>) => {
-      if (!currentUser) {
-        pushToast('error', 'Sign in required', 'Listing owners must sign in or create an account before submitting a listing.');
-        return null;
+    async (appData: PublicApplicationInput) => {
+      const res = await submitPublicProviderApplication(appData);
+      if (!res.ok) {
+        pushToast('error', 'Application not submitted', res.error.message);
+        return { ok: false, error: res.error.message };
       }
-      const phoneDigits = (appData.phonePrivate || '').replace(/\D/g, '');
-      const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((appData.email || '').trim());
-      if (!validEmail || phoneDigits.length < 9 || phoneDigits.length > 15) {
-        pushToast('error', 'Invalid contact details', 'Provide a valid email address and phone number (9–15 digits).');
-        return null;
-      }
-      const application: ProviderApplication = {
-        ...appData,
-        userId: currentUser.id,
-        contactVerificationStatus: 'pending_review',
-        id: generateId('app'),
-        status: 'pending_review',
-        submittedAt: new Date().toISOString(),
-        isDemo: true,
-      };
-      setDb((prev) => ({
-        ...prev,
-        applications: [application, ...prev.applications],
-      }));
-      pushToast('success', 'Application received', 'Your profile request and contact details are pending administrator verification.');
-      return application;
+      pushToast('success', 'Application received', `Reference ${res.data.reference}. An administrator will review it.`);
+      return { ok: true, reference: res.data.reference };
     },
-    [currentUser, pushToast]
+    [pushToast]
   );
+
+  const refreshBackendProviders = useCallback(async () => {
+    if (!supabase) return;
+    const list = await fetchPublishedProviderProfiles(db.categories);
+    if (!list) return;
+    setDb((prev) => {
+      // Keep local administrator-created profiles; replace only the previously
+      // synced backend-published profiles (isDemo === false).
+      const localKept = prev.providers.filter((p) => p.isDemo !== false);
+      return { ...prev, providers: [...list, ...localKept] };
+    });
+  }, [db.categories]);
 
   const reviewApplication = useCallback(
     (appId: string, status: ApplicationStatus, adminNotes?: string) => {
@@ -774,7 +822,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         consentStatus: app.consentConfirmed ? 'granted' : 'pending',
         fullNamePrivate: app.fullName,
         displayName: app.displayName,
-        emailPrivate: app.email,
+        emailPrivate: app.email || '',
         city: app.city,
         neighborhood: app.neighborhood,
         countyId: app.countyId,
@@ -948,31 +996,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
-  // Admin Users / Content / Settings
-  const toggleUserStatus = useCallback(
-    (userId: string) => {
-      setDb((prev) => ({
-        ...prev,
-        users: prev.users.map((u) =>
-          u.id === userId ? { ...u, status: u.status === 'active' ? 'suspended' : 'active' } : u
-        ),
-      }));
-      pushToast('success', 'User account status updated');
-    },
-    [pushToast]
-  );
-
-  const updateUserRole = useCallback(
-    (userId: string, role: User['role']) => {
-      setDb((prev) => ({
-        ...prev,
-        users: prev.users.map((u) => (u.id === userId ? { ...u, role } : u)),
-      }));
-      pushToast('success', 'User role updated', `Role set to ${role}.`);
-    },
-    [pushToast]
-  );
-
+  // Admin Content / Settings
   const updateContent = useCallback(
     (updates: Partial<SiteContent>) => {
       setDb((prev) => ({ ...prev, content: { ...prev.content, ...updates } }));
@@ -1003,8 +1027,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resetAllDemoData = useCallback(() => {
     const fresh = resetDatabase();
     setDb(fresh);
-    setSessionUserId(null);
-    pushToast('info', 'Demo data reset', 'Restored original TrustMatePlus demonstration records.');
+    pushToast('info', 'Demo data reset', 'Restored original TrustMatePlus demonstration records. Your account session is unchanged.');
     navigate('/');
   }, [navigate, pushToast]);
 
@@ -1821,6 +1844,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         db,
         currentUser,
+        authReady,
+        mustChangePassword,
+        refreshAuth,
         guestSessionId,
         setAuthReturnTo,
         consumeAuthReturnTo,
@@ -1838,9 +1864,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reportModal,
         openReportModal,
         closeReportModal,
-        loginWithEmailDemo,
-        registerWithEmailDemo,
-        loginWithGoogleDemo,
         logout,
         updateUserProfile,
         activeCategories,
@@ -1861,6 +1884,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         submitProviderApplication,
         reviewApplication,
         createListingFromApplication,
+        refreshBackendProviders,
         createProviderProfile,
         updateProviderProfile,
         deleteProviderProfile,
@@ -1870,8 +1894,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateCategory,
         deleteCategory,
         moveCategoryOrder,
-        toggleUserStatus,
-        updateUserRole,
         updateContent,
         updateSettings,
         resolveReport,

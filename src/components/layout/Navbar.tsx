@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, X, ChevronDown, LogOut, LayoutDashboard, ShieldCheck } from 'lucide-react';
+import { Menu, X, ChevronDown, LogOut, LayoutDashboard, ShieldCheck, Settings } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { BrandMark } from '../ui/BrandMark';
 
@@ -90,7 +90,7 @@ export const Navbar: React.FC = () => {
                 <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-[#DBDBDB] shadow-lg py-1.5 z-50">
                   <div className="px-4 py-2.5 border-b border-[#DBDBDB]">
                     <p className="text-sm font-semibold text-[#262626] truncate">{currentUser.fullName}</p>
-                    <p className="text-xs text-[#737373] capitalize">{currentUser.role} account (Demo)</p>
+                    <p className="text-xs text-[#737373] capitalize">{currentUser.role} account</p>
                   </div>
                   <button
                     type="button"
@@ -114,19 +114,19 @@ export const Navbar: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      navigate('/dashboard/customer');
+                      navigate('/account');
                     }}
                     className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#262626] hover:bg-[#FAFAFA] transition-colors text-left"
                   >
-                    <span className="w-4 h-4 inline-block" />
-                    <span>Saved & unlocked</span>
+                    <Settings className="w-4 h-4 text-[#737373]" />
+                    <span>Account settings</span>
                   </button>
                   <div className="border-t border-[#DBDBDB] mt-1 pt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
-                        logout();
+                        void logout();
                       }}
                       className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#E1306C] hover:bg-[#FAFAFA] transition-colors text-left font-medium"
                     >
@@ -195,7 +195,17 @@ export const Navbar: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
-                    logout();
+                    navigate('/account');
+                  }}
+                  className="block w-full text-left px-3 py-3 rounded-lg text-sm font-medium text-[#262626] hover:bg-[#FAFAFA]"
+                >
+                  Account settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    void logout();
                   }}
                   className="block w-full text-left px-3 py-3 rounded-lg text-sm font-medium text-[#E1306C] hover:bg-[#FAFAFA]"
                 >

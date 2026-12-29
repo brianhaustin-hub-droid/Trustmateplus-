@@ -250,56 +250,55 @@ export function createSeedDatabase(): AppDatabase {
   const videos: VideoAsset[] = [];
 
   const storageSettings: StorageSettings = {
-    primaryVideoHost: 'filemoon',
-    secondaryVideoHost: 'bunny_stream',
-    imageStorageHost: 'bunny_storage',
+    storageProvider: 'cloudflare_r2',
+    primaryVideoHost: 'r2_public',
+    secondaryVideoHost: 'local_demo',
+    imageStorageHost: 'r2_public',
     acceptedVideoFormats: ['MP4', 'MOV', 'WEBM', 'M4V'],
     maxVideoSizeMb: 250,
     requireConsentForPublish: true,
+    quotaGb: 10,
+    warningThresholdsPercent: [70, 85, 95],
+    usage: {
+      totalBytes: 0,
+      publicBytes: 0,
+      privateBytes: 0,
+      imageCount: 0,
+      videoCount: 0,
+      uploadOperations: 0,
+      readOperations: 0,
+      failedUploads: 0,
+      updatedAt: now,
+    },
     services: [
       {
-        id: 'filemoon',
-        name: 'FileMoon',
-        role: 'Primary planned video host',
-        website: 'https://filemoon.sx/',
+        id: 'r2_public',
+        name: 'Cloudflare R2 — Public Media',
+        role: 'Public bucket for approved and published media',
+        website: 'https://developers.cloudflare.com/r2/',
         status: 'not_connected',
         notes:
-          'Preferred planned video host. Direct API upload integration will be implemented server-side after confirming official API documentation, upload method, and account limits.',
+          'Exclusive planned storage for approved provider profile photos, galleries, video thumbnails, category images and published MP4 videos. Delivered through a Cloudflare-managed custom domain, never r2.dev.',
         backendRequirements: [
-          'Server-side FileMoon API key stored in backend environment variables (never in frontend code)',
-          'Confirmed official upload endpoint and accepted file size/duration limits',
-          'Webhook or polling job to track transcoding status and store remote video IDs',
-          'Backend route to generate authorized embed/playback URLs and handle remote deletion',
+          'CLOUDFLARE_R2_BUCKET_PUBLIC, CLOUDFLARE_R2_ACCESS_KEY_ID and CLOUDFLARE_R2_SECRET_ACCESS_KEY stored only as backend secrets',
+          'CLOUDFLARE_R2_PUBLIC_DOMAIN custom domain attached to the public bucket (no r2.dev delivery)',
+          'Short-lived presigned PUT URLs from the media-presign-upload function after server-side validation of owner, MIME type, extension and size',
+          'CORS restricted to the TrustMatePlus website origins',
         ],
       },
       {
-        id: 'bunny_stream',
-        name: 'Bunny Stream',
-        role: 'Secondary planned video host',
-        website: 'https://bunny.net/stream/',
-        status: 'configuration_pending',
-        notes:
-          'Planned backup video streaming host with adaptive bitrate playback, thumbnail generation, and webhook processing.',
-        backendRequirements: [
-          'Bunny Stream Library ID and API Access Key configured strictly on the backend',
-          'Signed TUS/direct upload token endpoint for mobile-friendly uploads',
-          'Encoding webhook endpoint to update processing status to ready',
-          'Custom CDN hostname and hotlink/token authentication rules',
-        ],
-      },
-      {
-        id: 'bunny_storage',
-        name: 'Bunny Storage',
-        role: 'Planned image & file storage',
-        website: 'https://bunny.net/storage/',
+        id: 'r2_private',
+        name: 'Cloudflare R2 — Private Media',
+        role: 'Private bucket for drafts, applications and originals',
+        website: 'https://developers.cloudflare.com/r2/',
         status: 'not_connected',
         notes:
-          'Planned storage for provider profile photographs, gallery images, video thumbnails, and category imagery.',
+          'Private bucket for provider application media, draft images, pending review uploads, rejected or archived files and original video uploads. Never exposed publicly.',
         backendRequirements: [
-          'Bunny Storage Zone name, region endpoint, and Read/Write Access Key on the server',
-          'Connected Pull Zone CDN URL for optimized image delivery',
-          'Signed upload proxy route with MIME-type validation and size caps',
-          'Delete route to remove orphaned thumbnails and profile images',
+          'CLOUDFLARE_R2_BUCKET_PRIVATE secret on the backend only; no public bucket access and no public custom domain',
+          'Presigned upload URLs and short-lived signed read URLs issued only after user authorization',
+          'Resumable multipart uploads for large videos using short-lived part URLs',
+          'Backend-only copy or promote step to the public bucket after administrator approval and publication',
         ],
       },
     ],
@@ -451,11 +450,33 @@ export function loadDatabase(): AppDatabase {
       },
       settings: { ...seed.settings, ...(parsed.settings || {}) },
       videoCategories: Array.isArray(parsed.videoCategories) ? parsed.videoCategories : seed.videoCategories,
-      videos: Array.isArray(parsed.videos) ? parsed.videos : seed.videos,
+      videos: Array.isArray(parsed.videos)
+        ? parsed.videos.map((v) =>
+            v.hostingProvider === 'local_demo' || v.hostingProvider === 'r2_public'
+              ? v
+              : { ...v, hostingProvider: 'local_demo' as const }
+          )
+        : seed.videos,
       images: cleanedImages,
-      storageSettings: parsed.storageSettings
-        ? { ...seed.storageSettings, ...parsed.storageSettings }
-        : seed.storageSettings,
+      storageSettings: (() => {
+        const parsedStorage = parsed.storageSettings as Partial<StorageSettings> | undefined;
+        if (!parsedStorage) return seed.storageSettings;
+        return {
+          ...seed.storageSettings,
+          ...parsedStorage,
+          storageProvider: 'cloudflare_r2' as const,
+          // Old FileMoon / Bunny values collapse back to the R2 plan; local demo stays local demo.
+          primaryVideoHost:
+            parsedStorage.primaryVideoHost === 'local_demo' ? 'local_demo' : 'r2_public',
+          secondaryVideoHost: 'local_demo' as const,
+          imageStorageHost:
+            parsedStorage.imageStorageHost === 'local_demo' ? 'local_demo' : 'r2_public',
+          services: seed.storageSettings.services,
+          quotaGb: seed.storageSettings.quotaGb,
+          warningThresholdsPercent: seed.storageSettings.warningThresholdsPercent,
+          usage: { ...seed.storageSettings.usage, ...(parsedStorage.usage || {}) },
+        };
+      })(),
       locations: locationMerge.locations,
       mapTileConfig: parsed.mapTileConfig
         ? { ...seed.mapTileConfig, ...parsed.mapTileConfig }

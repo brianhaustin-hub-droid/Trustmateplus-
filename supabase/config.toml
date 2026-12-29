@@ -1,0 +1,95 @@
+# Supabase project configuration for TrustMatePlus Edge Functions.
+# Deployment status: the 11 ready functions are deployed and active on the
+# hosted project (evcfdrcnvnioiawvujsq). scripts/deploy-supabase-backend.mjs
+# redeploys only the 11 ready functions and uses the verify_jwt settings below.
+# The 8 unfinished functions (media-*, payments-*, paystack-webhook,
+# claim-guest-payments) must not be deployed yet.
+# Note: Supabase Storage is intentionally NOT used. All file storage is Cloudflare R2.
+
+project_id = "trustmateplus"
+
+[api]
+enabled = true
+schemas = ["public"]
+extra_search_path = ["public"]
+max_rows = 1000
+
+[auth]
+enabled = true
+site_url = "https://www.trustmateplus.ke"
+additional_redirect_urls = ["http://localhost:3000", "http://localhost:3000/?auth_callback=1", "https://www.trustmateplus.ke", "https://www.trustmateplus.ke/?auth_callback=1", "https://trustmateplus.ke", "https://trustmateplus.ke/?auth_callback=1"]
+jwt_expiry = 3600
+enable_signup = true
+enable_confirmations = true
+# Google OAuth is configured in the Supabase Dashboard -> Authentication -> Providers.
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+enable_confirmations = true
+
+# ---------------------------------------------------------------------------
+# Edge Functions
+# verify_jwt = true  => Supabase verifies a user JWT before the function runs
+# verify_jwt = false => Guest-capable endpoint; the function does its own checks
+# provider-applications-submit is public: applicants never create an account.
+# ---------------------------------------------------------------------------
+
+[functions.media-presign-upload]
+verify_jwt = true
+
+[functions.media-complete-upload]
+verify_jwt = true
+
+[functions.media-delete]
+verify_jwt = true
+
+[functions.media-moderate]
+verify_jwt = true
+
+[functions.provider-applications-submit]
+verify_jwt = false
+
+[functions.provider-profile-manage]
+verify_jwt = true
+
+[functions.provider-availability-manage]
+verify_jwt = true
+
+[functions.admin-manage]
+verify_jwt = true
+
+[functions.claim-guest-payments]
+verify_jwt = true
+
+[functions.bookings-update]
+verify_jwt = true
+
+[functions.account-manage]
+verify_jwt = true
+
+# Public username/password login endpoint (rate limited; phone stays server-side).
+[functions.auth-username-login]
+verify_jwt = false
+
+# Guest-first / webhook endpoints: signature or guest session is checked in code.
+[functions.guest-session-create]
+verify_jwt = false
+
+[functions.payments-create-guest-unlock]
+verify_jwt = false
+
+[functions.payments-verify]
+verify_jwt = false
+
+[functions.paystack-webhook]
+verify_jwt = false
+
+[functions.unlock-provider-contact]
+verify_jwt = false
+
+[functions.bookings-create]
+verify_jwt = false
+
+[functions.safety-report-submit]
+verify_jwt = false

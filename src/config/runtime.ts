@@ -4,22 +4,51 @@
  * Controls separation between configured backend services and the current
  * frontend-only stage. No secrets, credentials, or demo account emails live here.
  *
- * Until real authentication, payment webhooks, and server-side storage are
- * connected, auth/payment/booking mutations report an honest unavailable state
- * rather than simulating success.
+ * Only public Supabase values (project URL + publishable/anon key) are read.
+ * Secret / service-role keys stay in server-side environment variables.
  */
+
+// Vite replaces these exact member expressions at build time. vite.config.ts
+// fills them only from public Supabase values (never from the secret key).
+const PUBLIC_SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '');
+const PUBLIC_SUPABASE_ANON_KEY = String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? '');
 
 export const IS_PRODUCTION_BUILD: boolean =
   typeof import.meta !== 'undefined' &&
   Boolean((import.meta as unknown as { env?: { PROD?: boolean } }).env?.PROD);
 
-export const AUTH_CONFIGURED = false;
+export interface SupabasePublicConfig {
+  url: string | null;
+  anonKey: string | null;
+}
+
+export function getSupabasePublicConfig(): SupabasePublicConfig {
+  const url = PUBLIC_SUPABASE_URL.trim();
+  const key = PUBLIC_SUPABASE_ANON_KEY.trim();
+  // Refuse to use a secret key in the browser even if it was misconfigured.
+  const looksSecret = key.startsWith('sb_secret_') || key.includes('service_role');
+  return {
+    url: /^https?:\/\/.+/i.test(url) ? url.replace(/\/+$/, '') : null,
+    anonKey: key && !looksSecret ? key : null,
+  };
+}
+
+export const AUTH_CONFIGURED = Boolean(
+  getSupabasePublicConfig().url && getSupabasePublicConfig().anonKey
+);
 export const PAYMENT_CONFIGURED = false;
 export const BOOKING_BACKEND_CONFIGURED = false;
 export const MEDIA_BACKEND_CONFIGURED = false;
 
-export const AUTH_UNAVAILABLE_MESSAGE =
-  'Secure account authentication is currently being configured. Please try again later.';
+// Google OAuth credentials are not configured yet. Keep false until the
+// Supabase Dashboard Google provider is enabled with real credentials.
+// The redirect/callback structure is already prepared (see authService.ts).
+export const GOOGLE_AUTH_ENABLED = false;
+export const GOOGLE_AUTH_SOON_MESSAGE = 'Google sign-in will be available soon.';
+
+export const AUTH_UNAVAILABLE_MESSAGE = AUTH_CONFIGURED
+  ? 'Sign-in is temporarily unavailable. Please try again.'
+  : 'Secure account authentication is not configured yet. Add the Supabase project URL and publishable key, then try again.';
 
 export const PAYMENT_UNAVAILABLE_MESSAGE =
   'Contact payments are temporarily unavailable while secure checkout is being configured.';
@@ -28,10 +57,10 @@ export const BOOKING_UNAVAILABLE_MESSAGE =
   'Booking requests are temporarily unavailable while secure scheduling is being configured.';
 
 export const ADMIN_UNAVAILABLE_MESSAGE =
-  'Secure administrator authentication is currently being configured. Protected administration tools are disabled until verified server-side sign-in is connected.';
+  'Administrator sign-in is required. Sign in with an administrator account to open the protected administration tools.';
 
 export const MEDIA_UNAVAILABLE_MESSAGE =
-  'Remote video and media hosting (FileMoon / Bunny Stream) is currently being configured. Media metadata and local previews are managed without storing video binaries in localStorage.';
+  'Cloudflare R2 media storage is not connected yet. Metadata and temporary local previews are managed without storing media binaries in localStorage.';
 
 /**
  * Legacy fixture IDs from earlier prototype seeds.

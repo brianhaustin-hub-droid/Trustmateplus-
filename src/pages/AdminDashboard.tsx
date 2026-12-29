@@ -32,8 +32,28 @@ import { AdminVideoCategories } from '../components/admin/AdminVideoCategories';
 import { AdminProviderMediaTab } from '../components/admin/AdminProviderMediaTab';
 import { AdminStorageSettings } from '../components/admin/AdminStorageSettings';
 import { AdminLocationManager } from '../components/admin/AdminLocationManager';
+import { AdminUserManagement } from '../components/admin/AdminUserManagement';
 import { AdminBrandingSettings } from '../components/admin/AdminBrandingSettings';
-import { Category, FaqItem, ProviderApplication, ProviderProfile } from '../types';
+import {
+  approveApplicationCreateProvider,
+  archiveAdminApplication,
+  archiveAdminProvider,
+  getAdminApplication,
+  listAdminApplications,
+  listAdminProviderProfiles,
+  permanentlyDeleteAdminProvider,
+  requestAdminProviderDeletion,
+  restoreArchivedAdminProvider,
+  reviewAdminApplication,
+  setAdminProviderListingStatus,
+  updateAdminApplication,
+  type AdminApplicationAuditRow,
+  type AdminApplicationRow,
+  type AdminApplicationStatus,
+  type AdminProviderCategory,
+  type AdminProviderProfileRow,
+} from '../services/adminService';
+import { Category, FaqItem, ListingStatus, ProviderProfile } from '../types';
 import { formatKes, formatShortDate, generateId } from '../utils/format';
 import { SafeImage } from '../components/ui/SafeImage';
 import { Modal } from '../components/ui/Modal';
@@ -43,7 +63,10 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
   const {
     db,
     currentUser,
+    authReady,
     navigate,
+    pushToast,
+    refreshBackendProviders,
     updateProviderProfile,
     deleteProviderProfile,
     reviewApplication,
@@ -52,8 +75,6 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
     updateCategory,
     deleteCategory,
     moveCategoryOrder,
-    toggleUserStatus,
-    updateUserRole,
     updateBookingStatus,
     updateContent,
     updateSettings,
@@ -65,18 +86,66 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
   const [providerFormMode, setProviderFormMode] = useState<'none' | 'create' | 'edit'>('none');
   const [providerEditSection, setProviderEditSection] = useState<'details' | 'media'>('details');
   const [editingProvider, setEditingProvider] = useState<ProviderProfile | null>(null);
-  const [selectedApp, setSelectedApp] = useState<ProviderApplication | null>(null);
+  const [editingBackendProvider, setEditingBackendProvider] = useState<AdminProviderProfileRow | null>(null);
+  const [selectedApp, setSelectedApp] = useState<AdminApplicationRow | null>(null);
   const [adminNoteInput, setAdminNoteInput] = useState('');
+  const [internalNoteInput, setInternalNoteInput] = useState('');
+  const [appAuditLogs, setAppAuditLogs] = useState<AdminApplicationAuditRow[]>([]);
+  const [appEditMode, setAppEditMode] = useState(false);
+  const [appEdit, setAppEdit] = useState<Record<string, string>>({});
+  const [adminApplications, setAdminApplications] = useState<AdminApplicationRow[]>([]);
+  const [appsLoading, setAppsLoading] = useState(false);
+  const [appStatusFilter, setAppStatusFilter] = useState<'all' | AdminApplicationStatus>('pending_review');
+  const [adminProviders, setAdminProviders] = useState<AdminProviderProfileRow[]>([]);
+  const [adminProviderCategories, setAdminProviderCategories] = useState<AdminProviderCategory[]>([]);
+  const [providersLoading, setProvidersLoading] = useState(false);
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
     message: string;
     confirmLabel: string;
     onConfirm: () => void;
+    requireText?: string;
   } | null>(null);
+  const [confirmText, setConfirmText] = useState('');
+
+  const reloadApplications = React.useCallback(async (): Promise<AdminApplicationRow[]> => {
+    setAppsLoading(true);
+    const res = await listAdminApplications('all');
+    setAppsLoading(false);
+    if (!res.ok) {
+      pushToast('error', 'Applications unavailable', res.error.message);
+      return [];
+    }
+    setAdminApplications(res.data.applications);
+    return res.data.applications;
+  }, [pushToast]);
+
+  const reloadAdminProviders = React.useCallback(async () => {
+    setProvidersLoading(true);
+    const res = await listAdminProviderProfiles();
+    setProvidersLoading(false);
+    if (!res.ok) {
+      pushToast('error', 'Providers unavailable', res.error.message);
+      return;
+    }
+    setAdminProviders(res.data.providers);
+    setAdminProviderCategories(res.data.categories);
+  }, [pushToast]);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!AUTH_CONFIGURED || currentUser?.role !== 'admin') return;
+    void reloadApplications();
+  }, [authReady, currentUser?.id, currentUser?.role, reloadApplications]);
+
+  useEffect(() => {
+    if (!AUTH_CONFIGURED || currentUser?.role !== 'admin') return;
+    if (tab === 'applications' || tab === 'providers') void reloadApplications();
+    if (tab === 'providers') void reloadAdminProviders();
+  }, [tab, currentUser?.role, reloadAdminProviders, reloadApplications]);
 
   // Category editor state
   const [catName, setCatName] = useState('');
@@ -94,16 +163,18 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
   const [newFaqA, setNewFaqA] = useState('');
   const [newFaqAudience, setNewFaqAudience] = useState<FaqItem['audience']>('general');
 
-  // Guard: Admin only (fail closed while secure server-side auth is not configured)
+  // Guard: administrator role is loaded from the protected database table.
   if (!AUTH_CONFIGURED || !currentUser || currentUser.role !== 'admin') {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
         <h1 className="font-display text-2xl font-semibold text-[#262626]">
-          Administrator access unavailable
+          Administrator access required
         </h1>
         <p className="text-sm text-[#737373] leading-relaxed">
           {!AUTH_CONFIGURED
             ? ADMIN_UNAVAILABLE_MESSAGE
+            : currentUser
+            ? 'This account does not have administrator access. Sign in with an administrator account.'
             : 'Sign in through the dedicated Admin Portal to manage providers, categories, applications, content, users, and settings.'}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -119,22 +190,188 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
             onClick={() => navigate('/admin/login')}
             className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-[#262626] text-white"
           >
-            Admin login status
+            Admin sign in
           </button>
         </div>
       </div>
     );
   }
 
-  const publishedCount = db.providers.filter((p) => p.listingStatus === 'published').length;
-  const pendingApps = db.applications.filter(
+  const publishedCount =
+    adminProviders.filter((p) => p.listing_status === 'published').length +
+    db.providers.filter((p) => p.isDemo !== false && p.listingStatus === 'published').length;
+  const pendingApps = adminApplications.filter(
     (a) => a.status === 'pending_review' || a.status === 'more_info_required'
   );
-  const approvedProvidersCount = db.providers.filter((p) => p.applicationStatus === 'approved').length;
+  const approvedProvidersCount =
+    adminProviders.filter((p) => p.application_status === 'approved').length +
+    db.providers.filter((p) => p.isDemo !== false && p.applicationStatus === 'approved').length;
+
+  const openApplication = async (app: AdminApplicationRow) => {
+    setSelectedApp(app);
+    setAdminNoteInput(app.admin_notes || '');
+    setInternalNoteInput(app.internal_notes || '');
+    setAppEditMode(false);
+    setAppAuditLogs([]);
+    const res = await getAdminApplication(app.id);
+    if (res.ok) setAppAuditLogs(res.data.audit_logs);
+  };
+
+  const locationName = (id?: string | null) =>
+    id ? db.locations.find((l) => l.id === id)?.name || id : '';
+
+  const beginEditApplication = (app: AdminApplicationRow) => {
+    setAppEdit({
+      full_name: app.full_name || '',
+      display_name: app.display_name || '',
+      phone_private: app.phone_private || '',
+      whatsapp_private: app.whatsapp_private || '',
+      email: app.email || '',
+      short_bio: app.short_bio || '',
+      description: app.description || '',
+      interests: (app.interests || []).join(', '),
+      languages: (app.languages || []).join(', '),
+      hourly_rate_kes: String(app.hourly_rate_kes ?? ''),
+      event_rate_kes: String(app.event_rate_kes ?? ''),
+      daily_rate_kes: String(app.daily_rate_kes ?? ''),
+      minimum_booking_duration: app.minimum_booking_duration || '',
+      available_days: (app.available_days || []).join(', '),
+      available_hours: app.available_hours || '',
+      preferred_booking_arrangements: app.preferred_booking_arrangements || '',
+    });
+    setAppEditMode(true);
+  };
+
+  const saveApplicationEdit = async (app: AdminApplicationRow) => {
+    const res = await updateAdminApplication({
+      applicationId: app.id,
+      updates: {
+        ...appEdit,
+        interests: appEdit.interests.split(',').map((s) => s.trim()).filter(Boolean),
+        languages: appEdit.languages.split(',').map((s) => s.trim()).filter(Boolean),
+        available_days: appEdit.available_days.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+        hourly_rate_kes: Number(appEdit.hourly_rate_kes) || 0,
+        event_rate_kes: Number(appEdit.event_rate_kes) || 0,
+        daily_rate_kes: Number(appEdit.daily_rate_kes) || 0,
+      },
+      categoryIds: app.category_ids,
+    });
+    if (!res.ok) {
+      pushToast('error', 'Update failed', res.error.message);
+      return;
+    }
+    setAppEditMode(false);
+    const apps = await reloadApplications();
+    const fresh = apps.find((a) => a.id === app.id);
+    if (fresh) void openApplication(fresh);
+    pushToast('success', 'Application updated', 'The changes were saved and recorded in the audit log.');
+  };
+
+  const runApplicationReview = async (
+    app: AdminApplicationRow,
+    action: 'approved' | 'rejected' | 'more_info_required' | 'archived' | 'convert'
+  ) => {
+    if (action === 'convert') {
+      const res = await approveApplicationCreateProvider(app.id, adminNoteInput);
+      if (!res.ok) {
+        pushToast('error', 'Could not create provider', res.error.message);
+        return;
+      }
+      pushToast(
+        'success',
+        'Provider profile created',
+        'The profile is unpublished and unverified. No provider login account was created. Edit and publish it from Providers & listings.'
+      );
+    } else if (action === 'archived') {
+      const res = await archiveAdminApplication(app.id, adminNoteInput);
+      if (!res.ok) {
+        pushToast('error', 'Could not archive', res.error.message);
+        return;
+      }
+      pushToast('success', 'Application archived', 'The application was archived and recorded in the audit log.');
+    } else {
+      const res = await reviewAdminApplication({
+        applicationId: app.id,
+        status: action,
+        adminNotes: adminNoteInput,
+        internalNotes: internalNoteInput,
+      });
+      if (!res.ok) {
+        pushToast('error', 'Review failed', res.error.message);
+        return;
+      }
+      pushToast('success', 'Application updated', `Marked as ${action.replace(/_/g, ' ')}.`);
+    }
+    const apps = await reloadApplications();
+    const fresh = apps.find((a) => a.id === app.id);
+    if (fresh) void openApplication(fresh);
+  };
+
+  const runProviderStatus = async (
+    providerId: string,
+    status: 'published' | 'unpublished' | 'suspended' | 'draft',
+    label: string
+  ) => {
+    const res = await setAdminProviderListingStatus(providerId, status);
+    if (!res.ok) {
+      pushToast('error', 'Could not update listing', res.error.message);
+      return;
+    }
+    pushToast('success', `Listing ${label}`, 'The change was saved and recorded in the audit log.');
+    await reloadAdminProviders();
+    await refreshBackendProviders();
+  };
   const pendingBookings = db.bookings.filter((b) => b.status === 'pending').length;
   const completedBookings = db.bookings.filter((b) => b.status === 'completed').length;
   const unlockTxns = db.transactions.filter((t) => t.type === 'contact_unlock');
   const unlockRevenue = unlockTxns.reduce((sum, t) => sum + t.amountKes, 0);
+
+  const backendCategoryName = new Map(adminProviderCategories.map((c) => [c.id, c.name]));
+  const providerRows = [
+    ...adminProviders.map((bp) => ({
+      source: 'backend' as const,
+      id: bp.id,
+      backend: bp,
+      local: null as ProviderProfile | null,
+      displayName: bp.display_name,
+      locationLabel:
+        [bp.neighborhood, bp.city || locationName(bp.town_id) || locationName(bp.county_id)]
+          .filter(Boolean)
+          .join(', ') || 'No location set',
+      categoryNames: (bp.category_ids || [])
+        .map((id) => backendCategoryName.get(id) || '')
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(', '),
+      hourlyRateKes: Number(bp.hourly_rate_kes) || 0,
+      listingStatus: bp.listing_status,
+      verificationStatus: bp.verification_status,
+      createdAt: bp.created_at,
+      managedLabel: bp.ownership_type === 'provider_account' ? 'Provider account' : 'Admin-managed · No auth',
+      avatarUrl: bp.avatar_url || '',
+    })),
+    ...db.providers
+      .filter((p) => p.isDemo !== false)
+      .map((p) => ({
+        source: 'local' as const,
+        id: p.id,
+        backend: null as AdminProviderProfileRow | null,
+        local: p as ProviderProfile | null,
+        displayName: p.displayName,
+        locationLabel: p.neighborhood ? `${p.neighborhood}, ${p.city}` : p.city,
+        categoryNames: p.categoryIds
+          .map((id) => db.categories.find((c) => c.id === id)?.name)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(', '),
+        hourlyRateKes: p.hourlyRateKes,
+        listingStatus: p.listingStatus,
+        verificationStatus: p.verificationStatus,
+        createdAt: p.createdAt,
+        managedLabel: p.managedByAdmin ? 'Admin-managed · No auth (local)' : 'Self-managed (local)',
+        avatarUrl: p.avatarUrl,
+      })),
+  ];
 
   const navItems: DashboardNavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -162,7 +399,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
         : providerFormMode === 'edit'
         ? providerEditSection === 'media'
           ? `Media management: ${editingProvider?.displayName || ''}`
-          : 'Edit provider profile'
+          : `Edit provider profile: ${editingBackendProvider?.display_name || editingProvider?.displayName || ''}`
         : 'Providers & listings',
     media: 'Media library',
     locations: 'Location management',
@@ -224,6 +461,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
         setTab(id);
         setProviderFormMode('none');
         setEditingProvider(null);
+        setEditingBackendProvider(null);
         setProviderEditSection('details');
         if (id === 'media') navigate('/admin/media');
         else if (id === 'locations') navigate('/admin/locations');
@@ -239,6 +477,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
           onClick={() => {
             setTab('providers');
             setEditingProvider(null);
+            setEditingBackendProvider(null);
             setProviderFormMode('create');
           }}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold ig-gradient text-white hover:brightness-95 whitespace-nowrap"
@@ -289,14 +528,17 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
                   {pendingApps.slice(0, 4).map((app) => (
                     <div key={app.id} className="py-3 flex items-center justify-between gap-3">
                       <div>
-                        <p className="text-sm font-semibold text-[#262626]">{app.displayName} ({app.city})</p>
-                        <p className="text-xs text-[#737373] capitalize">{app.status.replace(/_/g, ' ')} · {formatShortDate(app.submittedAt)}</p>
+                        <p className="text-sm font-semibold text-[#262626]">
+                          {app.display_name} ({locationName(app.town_id) || app.city || 'Kenya'})
+                        </p>
+                        <p className="text-xs text-[#737373] capitalize">
+                          {app.status.replace(/_/g, ' ')} · {formatShortDate(app.submitted_at)} · {app.reference}
+                        </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedApp(app);
-                          setAdminNoteInput(app.adminNotes || '');
+                          void openApplication(app);
                           setTab('applications');
                         }}
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#262626] hover:bg-[#FAFAFA]"
@@ -409,7 +651,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
       {tab === 'providers' && (
         providerFormMode === 'create' || providerFormMode === 'edit' ? (
           <div className="space-y-6">
-            {providerFormMode === 'edit' && editingProvider && (
+            {providerFormMode === 'edit' && editingProvider && !editingBackendProvider && (
               <div className="flex flex-wrap items-center gap-2 border-b border-[#DBDBDB] pb-3">
                 <button
                   type="button"
@@ -436,13 +678,14 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
               </div>
             )}
 
-            {providerFormMode === 'edit' && providerEditSection === 'media' && editingProvider ? (
+            {providerFormMode === 'edit' && providerEditSection === 'media' && editingProvider && !editingBackendProvider ? (
               <div className="space-y-4">
                 <button
                   type="button"
                   onClick={() => {
                     setProviderFormMode('none');
                     setEditingProvider(null);
+                    setEditingBackendProvider(null);
                     setProviderEditSection('details');
                   }}
                   className="text-sm font-medium text-[#737373] hover:text-[#262626]"
@@ -462,15 +705,23 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
             ) : (
               <AdminProviderForm
                 existing={providerFormMode === 'edit' ? editingProvider : null}
+                backendProvider={providerFormMode === 'edit' ? editingBackendProvider : null}
+                backendMode={providerFormMode === 'edit' ? Boolean(editingBackendProvider) : AUTH_CONFIGURED}
+                backendCategories={adminProviderCategories}
                 onCancel={() => {
                   setProviderFormMode('none');
                   setEditingProvider(null);
+                  setEditingBackendProvider(null);
                   setProviderEditSection('details');
                 }}
                 onSaved={() => {
                   setProviderFormMode('none');
                   setEditingProvider(null);
+                  setEditingBackendProvider(null);
                   setProviderEditSection('details');
+                  void reloadAdminProviders();
+                  void reloadApplications();
+                  void refreshBackendProviders();
                 }}
               />
             )}
@@ -479,12 +730,14 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-[#737373]">
-                {db.providers.length} total listings · {publishedCount} published publicly
+                {providerRows.length} total listings · {publishedCount} published publicly
+                {providersLoading ? ' · loading backend…' : ''}
               </p>
               <button
                 type="button"
                 onClick={() => {
                   setEditingProvider(null);
+                  setEditingBackendProvider(null);
                   setProviderFormMode('create');
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold bg-[#262626] text-white"
@@ -509,113 +762,253 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DBDBDB]">
-                  {db.providers.map((p) => {
-                    const catNames = p.categoryIds
-                      .map((id) => db.categories.find((c) => c.id === id)?.name)
-                      .filter(Boolean)
-                      .slice(0, 2)
-                      .join(', ');
-
-                    return (
-                      <tr key={p.id} className="hover:bg-[#FAFAFA]/50">
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <div className="flex items-center gap-2.5">
-                            <SafeImage src={p.avatarUrl} alt={p.displayName} className="w-9 h-9 rounded-lg object-cover object-top shrink-0" />
-                            <div>
-                              <p className="font-semibold text-[#262626]">{p.displayName}</p>
-                              <p className="text-[11px] text-[#737373]">
-                                {p.managedByAdmin ? 'Admin-managed · No auth' : 'Self-managed'}
-                              </p>
-                            </div>
+                  {providerRows.map((row) => (
+                    <tr key={`${row.source}-${row.id}`} className="hover:bg-[#FAFAFA]/50">
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <div className="flex items-center gap-2.5">
+                          <SafeImage src={row.avatarUrl} alt={row.displayName} className="w-9 h-9 rounded-lg object-cover object-top shrink-0" />
+                          <div>
+                            <p className="font-semibold text-[#262626]">{row.displayName}</p>
+                            <p className="text-[11px] text-[#737373]">{row.managedLabel}</p>
                           </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-[#737373] whitespace-nowrap">
-                          {p.neighborhood ? `${p.neighborhood}, ${p.city}` : p.city}
-                        </td>
-                        <td className="py-3.5 px-4 text-[#737373] max-w-[160px] truncate">{catNames || '—'}</td>
-                        <td className="py-3.5 px-4 text-right font-mono-num text-[#262626] whitespace-nowrap">
-                          {formatKes(p.hourlyRateKes)}
-                        </td>
-                        <td className="py-3.5 px-4 capitalize text-[#262626] font-medium whitespace-nowrap">
-                          {p.listingStatus}
-                        </td>
-                        <td className="py-3.5 px-4 capitalize text-[#737373] whitespace-nowrap">
-                          {p.verificationStatus.replace(/_/g, ' ')}
-                        </td>
-                        <td className="py-3.5 px-4 text-[#737373] whitespace-nowrap">{formatShortDate(p.createdAt)}</td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-2">
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/providers/${p.id}`)}
-                            title="View public profile"
-                            className="p-1.5 rounded text-[#737373] hover:text-[#262626]"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingProvider(p);
-                              setProviderEditSection('details');
-                              setProviderFormMode('edit');
-                            }}
-                            title="Edit profile"
-                            className="p-1.5 rounded text-[#737373] hover:text-[#262626]"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingProvider(p);
-                              setProviderEditSection('media');
-                              setProviderFormMode('edit');
-                            }}
-                            title="Manage photos & videos"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-[#DBDBDB] text-[#262626] hover:bg-[#FAFAFA]"
-                          >
-                            <Film className="w-3.5 h-3.5" />
-                            <span>Media</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateProviderProfile(p.id, {
-                                listingStatus: p.listingStatus === 'published' ? 'unpublished' : 'published',
-                              })
-                            }
-                            className="text-xs font-semibold text-[#262626] hover:underline"
-                          >
-                            {p.listingStatus === 'published' ? 'Unpublish' : 'Publish'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateProviderProfile(p.id, { listingStatus: 'suspended' })
-                            }
-                            className="text-xs font-semibold text-[#737373] hover:text-[#E1306C]"
-                          >
-                            Suspend
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmAction({
-                                title: `Delete ${p.displayName}?`,
-                                message: 'This permanently removes the provider listing from the demo marketplace.',
-                                confirmLabel: 'Delete listing',
-                                onConfirm: () => deleteProviderProfile(p.id),
-                              })
-                            }
-                            title="Delete listing"
-                            className="p-1.5 rounded text-[#E1306C] hover:bg-[#E1306C]/10"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-[#737373] whitespace-nowrap">{row.locationLabel}</td>
+                      <td className="py-3.5 px-4 text-[#737373] max-w-[160px] truncate">{row.categoryNames || '—'}</td>
+                      <td className="py-3.5 px-4 text-right font-mono-num text-[#262626] whitespace-nowrap">
+                        {formatKes(row.hourlyRateKes)}
+                      </td>
+                      <td className="py-3.5 px-4 capitalize text-[#262626] font-medium whitespace-nowrap">
+                        {row.listingStatus}
+                        {row.backend?.archived_at ? ' · archived' : ''}
+                        {row.backend?.deletion_requested_at ? ' · deletion requested' : ''}
+                      </td>
+                      <td className="py-3.5 px-4 capitalize text-[#737373] whitespace-nowrap">
+                        {row.verificationStatus.replace(/_/g, ' ')}
+                      </td>
+                      <td className="py-3.5 px-4 text-[#737373] whitespace-nowrap">{formatShortDate(row.createdAt)}</td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-2">
+                        {row.source === 'backend' && row.backend ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/providers/${row.id}`)}
+                              title="View public profile"
+                              className="p-1.5 rounded text-[#737373] hover:text-[#262626]"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBackendProvider(row.backend);
+                                setEditingProvider(null);
+                                setProviderEditSection('details');
+                                setProviderFormMode('edit');
+                              }}
+                              title="Edit profile"
+                              className="p-1.5 rounded text-[#737373] hover:text-[#262626]"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            {row.backend.listing_status === 'published' ? (
+                              <button
+                                type="button"
+                                onClick={() => void runProviderStatus(row.id, 'unpublished', 'unpublished')}
+                                className="text-xs font-semibold text-[#262626] hover:underline"
+                              >
+                                Unpublish
+                              </button>
+                            ) : row.backend.archived_at ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await restoreArchivedAdminProvider(row.id);
+                                  if (!res.ok) {
+                                    pushToast('error', 'Could not restore', res.error.message);
+                                    return;
+                                  }
+                                  pushToast('success', 'Profile restored from archive', 'It stays unpublished until you publish it.');
+                                  await reloadAdminProviders();
+                                  await refreshBackendProviders();
+                                }}
+                                className="text-xs font-semibold text-[#262626] hover:underline"
+                              >
+                                Restore
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void runProviderStatus(row.id, 'published', 'published')}
+                                className="text-xs font-semibold text-[#262626] hover:underline"
+                              >
+                                Publish
+                              </button>
+                            )}
+                            {row.backend.listing_status !== 'suspended' && !row.backend.archived_at && (
+                              <button
+                                type="button"
+                                onClick={() => void runProviderStatus(row.id, 'suspended', 'suspended')}
+                                className="text-xs font-semibold text-[#737373] hover:text-[#E1306C]"
+                              >
+                                Suspend
+                              </button>
+                            )}
+                            {!row.backend.archived_at && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmAction({
+                                    title: `Archive ${row.displayName}?`,
+                                    message: 'The profile is unpublished and kept in the archive. You can restore it later.',
+                                    confirmLabel: 'Archive profile',
+                                    onConfirm: async () => {
+                                      const res = await archiveAdminProvider(row.id);
+                                      if (!res.ok) {
+                                        pushToast('error', 'Could not archive', res.error.message);
+                                        return;
+                                      }
+                                      pushToast('success', 'Profile archived', 'The action was recorded in the audit log.');
+                                      await reloadAdminProviders();
+                                      await refreshBackendProviders();
+                                    },
+                                  })
+                                }
+                                className="text-xs font-semibold text-[#737373] hover:text-[#262626]"
+                              >
+                                Archive
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmAction({
+                                  title: `Request deletion of ${row.displayName}?`,
+                                  message: 'This unpublishes the profile and records a deletion request. Nothing is erased yet.',
+                                  confirmLabel: 'Request deletion',
+                                  onConfirm: async () => {
+                                    const res = await requestAdminProviderDeletion(row.id);
+                                    if (!res.ok) {
+                                      pushToast('error', 'Could not record request', res.error.message);
+                                      return;
+                                    }
+                                    pushToast('success', 'Deletion request recorded', 'The profile is unpublished for review.');
+                                    await reloadAdminProviders();
+                                    await refreshBackendProviders();
+                                  },
+                                })
+                              }
+                              className="text-xs font-semibold text-[#737373] hover:text-[#E1306C]"
+                            >
+                              Request deletion
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmText('');
+                                setConfirmAction({
+                                  title: `Permanently delete ${row.displayName}?`,
+                                  message:
+                                    'This permanently removes the public profile and private contact details. Payments, booking history and security audit logs are kept. Type DELETE to confirm.',
+                                  confirmLabel: 'Permanently delete',
+                                  requireText: 'DELETE',
+                                  onConfirm: async () => {
+                                    const res = await permanentlyDeleteAdminProvider({
+                                      providerId: row.id,
+                                      confirmation: 'DELETE',
+                                    });
+                                    if (!res.ok) {
+                                      pushToast('error', 'Could not delete', res.error.message);
+                                      return;
+                                    }
+                                    pushToast('success', 'Provider permanently deleted', 'The deletion was recorded in the audit log.');
+                                    await reloadAdminProviders();
+                                    await reloadApplications();
+                                    await refreshBackendProviders();
+                                  },
+                                });
+                              }}
+                              title="Permanently delete provider"
+                              className="p-1.5 rounded text-[#E1306C] hover:bg-[#E1306C]/10"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : row.local ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/providers/${row.local!.id}`)}
+                              title="View public profile"
+                              className="p-1.5 rounded text-[#737373] hover:text-[#262626]"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProvider(row.local!);
+                                setEditingBackendProvider(null);
+                                setProviderEditSection('details');
+                                setProviderFormMode('edit');
+                              }}
+                              title="Edit profile"
+                              className="p-1.5 rounded text-[#737373] hover:text-[#262626]"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProvider(row.local!);
+                                setEditingBackendProvider(null);
+                                setProviderEditSection('media');
+                                setProviderFormMode('edit');
+                              }}
+                              title="Manage photos & videos"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-[#DBDBDB] text-[#262626] hover:bg-[#FAFAFA]"
+                            >
+                              <Film className="w-3.5 h-3.5" />
+                              <span>Media</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateProviderProfile(row.local!.id, {
+                                  listingStatus: row.local!.listingStatus === 'published' ? 'unpublished' : 'published',
+                                })
+                              }
+                              className="text-xs font-semibold text-[#262626] hover:underline"
+                            >
+                              {row.local.listingStatus === 'published' ? 'Unpublish' : 'Publish'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateProviderProfile(row.local!.id, { listingStatus: 'suspended' })}
+                              className="text-xs font-semibold text-[#737373] hover:text-[#E1306C]"
+                            >
+                              Suspend
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmAction({
+                                  title: `Delete ${row.displayName}?`,
+                                  message: 'This permanently removes the local provider listing from this browser.',
+                                  confirmLabel: 'Delete listing',
+                                  onConfirm: () => deleteProviderProfile(row.local!.id),
+                                })
+                              }
+                              title="Delete listing"
+                              className="p-1.5 rounded text-[#E1306C] hover:bg-[#E1306C]/10"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -623,136 +1016,444 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
         )
       )}
 
-      {/* D. APPLICATIONS REVIEW */}
-      {tab === 'applications' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 bg-white rounded-xl border border-[#DBDBDB] divide-y divide-[#DBDBDB] self-start">
-            {db.applications.length === 0 ? (
-              <p className="p-6 text-sm text-[#737373]">No provider applications submitted yet.</p>
-            ) : (
-              db.applications.map((app) => (
-                <button
-                  key={app.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedApp(app);
-                    setAdminNoteInput(app.adminNotes || '');
-                  }}
-                  className={`w-full p-4 text-left hover:bg-[#FAFAFA] transition-colors flex items-center gap-3 ${
-                    selectedApp?.id === app.id ? 'bg-[#FAFAFA]' : ''
-                  }`}
-                >
-                  <SafeImage src={app.avatarUrl} alt={app.displayName} className="w-11 h-11 rounded-lg object-cover object-top shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-sm text-[#262626] truncate">{app.displayName}</p>
-                    <p className="text-xs text-[#737373]">{app.city} · {formatShortDate(app.submittedAt)}</p>
-                    <p className="text-xs font-medium capitalize text-[#E1306C] mt-0.5">
-                      {app.status.replace(/_/g, ' ')}
-                    </p>
-                  </div>
-                </button>
-              ))
-            )}
+      {/* D. APPLICATIONS REVIEW — hosted administrator onboarding dashboard */}
+      {tab === 'applications' && (() => {
+        const filteredApps = adminApplications.filter((app) =>
+          appStatusFilter === 'all' ? true : app.status === appStatusFilter
+        );
+        const filters: Array<{ id: 'all' | AdminApplicationStatus; label: string }> = [
+          { id: 'pending_review', label: 'Pending' },
+          { id: 'more_info_required', label: 'More information required' },
+          { id: 'approved', label: 'Approved' },
+          { id: 'rejected', label: 'Rejected' },
+          { id: 'archived', label: 'Archived' },
+          { id: 'all', label: 'All' },
+        ];
+        return (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {filters.map((f) => {
+                const count = f.id === 'all'
+                  ? adminApplications.length
+                  : adminApplications.filter((a) => a.status === f.id).length;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setAppStatusFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                      appStatusFilter === f.id
+                        ? 'bg-[#262626] border-[#262626] text-white'
+                        : 'bg-white border-[#DBDBDB] text-[#262626] hover:border-[#262626]/40'
+                    }`}
+                  >
+                    {f.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => void reloadApplications()}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#DBDBDB] bg-white text-[#262626]"
+            >
+              {appsLoading ? 'Loading…' : 'Refresh'}
+            </button>
           </div>
 
-          <div className="lg:col-span-7">
-            {!selectedApp ? (
-              <div className="bg-white rounded-xl border border-[#DBDBDB] p-10 text-center text-sm text-[#737373]">
-                Select an application to inspect submitted details, photos, consent, and take action.
-              </div>
-            ) : (
-              <div className="bg-white rounded-xl border border-[#DBDBDB] p-6 space-y-5">
-                <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#DBDBDB]">
-                  <div className="flex items-center gap-4">
-                    <SafeImage src={selectedApp.avatarUrl} alt={selectedApp.displayName} className="w-16 h-16 rounded-xl object-cover object-top" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 bg-white rounded-xl border border-[#DBDBDB] divide-y divide-[#DBDBDB] self-start max-h-[75vh] overflow-y-auto">
+              {filteredApps.length === 0 ? (
+                <p className="p-6 text-sm text-[#737373]">
+                  {adminApplications.length === 0
+                    ? 'No provider applications submitted yet.'
+                    : 'No applications match this filter.'}
+                </p>
+              ) : (
+                filteredApps.map((app) => (
+                  <button
+                    key={app.id}
+                    type="button"
+                    onClick={() => void openApplication(app)}
+                    className={`w-full p-4 text-left hover:bg-[#FAFAFA] transition-colors ${
+                      selectedApp?.id === app.id ? 'bg-[#FAFAFA]' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-sm text-[#262626] truncate">{app.display_name}</p>
+                      <span className="text-[11px] font-semibold capitalize text-[#E1306C]">
+                        {app.status.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#737373] mt-0.5">
+                      {app.reference} · {locationName(app.town_id) || app.city || 'Kenya'} · {formatShortDate(app.submitted_at)}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+
+            <div className="lg:col-span-7">
+              {!selectedApp ? (
+                <div className="bg-white rounded-xl border border-[#DBDBDB] p-10 text-center text-sm text-[#737373]">
+                  Select an application to open the complete application and take an administrator action.
+                </div>
+              ) : (
+                <div className="bg-white rounded-xl border border-[#DBDBDB] p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#DBDBDB]">
                     <div>
-                      <h2 className="font-display text-2xl font-semibold text-[#262626]">{selectedApp.displayName}</h2>
-                      <p className="text-xs text-[#737373]">Full name: {selectedApp.fullName} · {selectedApp.city}</p>
-                      <p className="text-xs text-[#737373]">{selectedApp.email} · {selectedApp.phonePrivate}</p>
+                      <p className="font-mono-num text-xs text-[#737373]">{selectedApp.reference}</p>
+                      <h2 className="font-display text-2xl font-semibold text-[#262626]">{selectedApp.display_name}</h2>
+                      <p className="text-xs text-[#737373]">
+                        Applicant: {selectedApp.full_name} (admin only) · Submitted {formatShortDate(selectedApp.submitted_at)}
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold capitalize text-[#E1306C]">
+                      {selectedApp.status.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+
+                  {/* Private contact details: visible only inside the admin-only function */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-[#FAFAFA] rounded-xl p-4 border border-[#DBDBDB]">
+                    <div>
+                      <p className="text-[#737373]">Phone (admin only)</p>
+                      <a href={`tel:${selectedApp.phone_private}`} className="font-semibold text-[#262626] hover:underline">
+                        {selectedApp.phone_private}
+                      </a>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">WhatsApp</p>
+                      {selectedApp.whatsapp_private ? (
+                        <a
+                          href={`https://wa.me/${selectedApp.whatsapp_private.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#16864A] hover:underline"
+                        >
+                          Message applicant
+                        </a>
+                      ) : (
+                        <p className="text-[#737373]">Not supplied</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Email (optional)</p>
+                      {selectedApp.email ? (
+                        <a href={`mailto:${selectedApp.email}`} className="font-semibold text-[#262626] hover:underline">
+                          {selectedApp.email}
+                        </a>
+                      ) : (
+                        <p className="text-[#737373]">Not supplied</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Contact verification</p>
+                      <p className="font-semibold text-[#262626]">
+                        {String(selectedApp.contact_verification_status || 'unverified').replace(/_/g, ' ')}
+                      </p>
                     </div>
                   </div>
-                  <span className="text-xs font-semibold capitalize text-[#E1306C]">
-                    {selectedApp.status.replace(/_/g, ' ')}
-                  </span>
-                </div>
 
-                <p className="text-sm text-[#262626]/85 leading-relaxed">{selectedApp.description}</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <p className="text-[#737373]">County</p>
+                      <p className="font-semibold text-[#262626]">{locationName(selectedApp.county_id) || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Town / city</p>
+                      <p className="font-semibold text-[#262626]">{locationName(selectedApp.town_id) || selectedApp.city || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Neighbourhood</p>
+                      <p className="font-semibold text-[#262626]">
+                        {locationName(selectedApp.neighbourhood_id) || selectedApp.neighborhood || '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Categories</p>
+                      <p className="font-semibold text-[#262626]">
+                        {selectedApp.category_names.length > 0 ? selectedApp.category_names.join(', ') : '—'}
+                      </p>
+                    </div>
+                  </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs bg-[#FAFAFA] rounded-xl p-4 border border-[#DBDBDB]">
-                  <div>
-                    <p className="text-[#737373]">Hourly rate</p>
-                    <p className="font-mono-num font-semibold text-[#262626] mt-0.5">{formatKes(selectedApp.hourlyRateKes)}</p>
+                  {appEditMode && selectedApp ? (
+                    <div className="space-y-3 border border-[#DBDBDB] rounded-xl p-4">
+                      <p className="text-sm font-semibold text-[#262626]">Edit application information</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {[
+                          ['full_name', 'Full legal name (admin only)'],
+                          ['display_name', 'Public display name'],
+                          ['phone_private', 'Phone number (admin only)'],
+                          ['whatsapp_private', 'WhatsApp number'],
+                          ['email', 'Email (optional)'],
+                          ['short_bio', 'Short biography'],
+                          ['hourly_rate_kes', 'Hourly rate (KES)'],
+                          ['minimum_booking_duration', 'Minimum booking duration'],
+                          ['daily_rate_kes', 'Daily rate (KES)'],
+                          ['event_rate_kes', 'Event rate (KES)'],
+                          ['available_hours', 'Available hours'],
+                          ['preferred_booking_arrangements', 'Preferred booking arrangements'],
+                        ].map(([key, label]) => (
+                          <div key={key}>
+                            <label className="block text-xs font-semibold text-[#262626] mb-1">{label}</label>
+                            <input
+                              value={appEdit[key] ?? ''}
+                              onChange={(e) => setAppEdit((prev) => ({ ...prev, [key]: e.target.value }))}
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+                            />
+                          </div>
+                        ))}
+                        {[
+                          ['description', 'Detailed description'],
+                          ['interests', 'Interests (comma separated)'],
+                          ['languages', 'Languages (comma separated)'],
+                          ['available_days', 'Available days (comma separated)'],
+                        ].map(([key, label]) => (
+                          <div key={key} className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-[#262626] mb-1">{label}</label>
+                            <textarea
+                              rows={key === 'description' ? 3 : 1}
+                              value={appEdit[key] ?? ''}
+                              onChange={(e) => setAppEdit((prev) => ({ ...prev, [key]: e.target.value }))}
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void saveApplicationEdit(selectedApp)}
+                          className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#262626] text-white"
+                        >
+                          Save application changes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAppEditMode(false)}
+                          className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#262626]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      <div>
+                        <p className="text-xs font-semibold text-[#262626]">Short biography</p>
+                        <p className="text-sm text-[#262626]/85 leading-relaxed mt-1">{selectedApp.short_bio || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-[#262626]">Detailed description</p>
+                        <p className="text-sm text-[#262626]/85 leading-relaxed mt-1">{selectedApp.description || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-[#262626]">Interests</p>
+                        <p className="text-sm text-[#262626]/85 mt-1">{(selectedApp.interests || []).join(', ') || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-[#262626]">Languages</p>
+                        <p className="text-sm text-[#262626]/85 mt-1">{(selectedApp.languages || []).join(', ') || '—'}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs bg-[#FAFAFA] rounded-xl p-4 border border-[#DBDBDB]">
+                    <div>
+                      <p className="text-[#737373]">Hourly rate</p>
+                      <p className="font-mono-num font-semibold text-[#262626] mt-0.5">{formatKes(Number(selectedApp.hourly_rate_kes))}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Minimum duration</p>
+                      <p className="font-semibold text-[#262626] mt-0.5">{selectedApp.minimum_booking_duration || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Daily rate</p>
+                      <p className="font-mono-num font-semibold text-[#262626] mt-0.5">
+                        {Number(selectedApp.daily_rate_kes) > 0 ? formatKes(Number(selectedApp.daily_rate_kes)) : '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Event rate</p>
+                      <p className="font-mono-num font-semibold text-[#262626] mt-0.5">
+                        {Number(selectedApp.event_rate_kes) > 0 ? formatKes(Number(selectedApp.event_rate_kes)) : '—'}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[#737373]">Event rate</p>
-                    <p className="font-mono-num font-semibold text-[#262626] mt-0.5">{formatKes(selectedApp.eventRateKes)}</p>
+
+                  {(selectedApp.additional_rates || []).length > 0 && (
+                    <div className="text-xs">
+                      <p className="text-[#737373]">Additional service rates</p>
+                      <p className="text-[#262626] mt-1">
+                        {(selectedApp.additional_rates || []).map((r) => `${r.label}: ${formatKes(r.amountKes)}`).join(' · ')}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-[#FAFAFA] rounded-xl p-4 border border-[#DBDBDB]">
+                    <div>
+                      <p className="text-[#737373]">Available days</p>
+                      <p className="font-semibold text-[#262626] capitalize mt-0.5">{(selectedApp.available_days || []).join(', ') || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Available hours</p>
+                      <p className="font-semibold text-[#262626] mt-0.5">{selectedApp.available_hours || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Preferred booking arrangements</p>
+                      <p className="font-semibold text-[#262626] mt-0.5">{selectedApp.preferred_booking_arrangements || '—'}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[#737373]">Confirmations</p>
-                    <p className="font-semibold text-[#262626] mt-0.5">
-                      18+: {selectedApp.adultConfirmed ? 'Yes' : 'No'} · Consent: {selectedApp.consentConfirmed ? 'Yes' : 'No'}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <p className="text-[#737373]">Adult 18+ confirmed</p>
+                      <p className="font-semibold text-[#262626]">{selectedApp.adult_confirmed ? 'Yes' : 'No'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Review consent</p>
+                      <p className="font-semibold text-[#262626]">{selectedApp.consent_confirmed ? 'Yes' : 'No'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Publication consent</p>
+                      <p className="font-semibold text-[#262626]">{selectedApp.publication_consent ? 'Yes' : 'No'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Platform rules agreed</p>
+                      <p className="font-semibold text-[#262626]">{selectedApp.platform_rules_confirmed ? 'Yes' : 'No'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Media rights confirmed</p>
+                      <p className="font-semibold text-[#262626]">{selectedApp.media_rights_confirmed ? 'Yes' : 'No'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[#737373]">Linked provider profile</p>
+                      <p className="font-semibold text-[#262626]">
+                        {selectedApp.linked_provider_id ? 'Profile created' : 'None yet'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#262626] mb-1">Admin review note (applicant-visible record)</label>
+                      <textarea
+                        rows={2}
+                        value={adminNoteInput}
+                        onChange={(e) => setAdminNoteInput(e.target.value)}
+                        placeholder="Reason or requested clarifications…"
+                        className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#262626] mb-1">Internal review notes (admin only)</label>
+                      <textarea
+                        rows={2}
+                        value={internalNoteInput}
+                        onChange={(e) => setInternalNoteInput(e.target.value)}
+                        placeholder="Private notes for administrators…"
+                        className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(selectedApp.linked_provider_id)}
+                      onClick={() => void runApplicationReview(selectedApp, 'convert')}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#262626] text-white disabled:opacity-50"
+                    >
+                      Approve application &amp; create provider profile
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runApplicationReview(selectedApp, 'approved')}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold ig-gradient text-white"
+                    >
+                      Approve (no profile yet)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runApplicationReview(selectedApp, 'more_info_required')}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#262626]"
+                    >
+                      Request additional information
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runApplicationReview(selectedApp, 'rejected')}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold text-[#E1306C] border border-[#E1306C]/40"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => beginEditApplication(selectedApp)}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#262626]"
+                    >
+                      Edit application information
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await updateAdminApplication({
+                          applicationId: selectedApp.id,
+                          updates: {
+                            admin_notes: adminNoteInput,
+                            internal_notes: internalNoteInput,
+                          },
+                        });
+                        if (!res.ok) {
+                          pushToast('error', 'Could not save notes', res.error.message);
+                          return;
+                        }
+                        pushToast('success', 'Review notes saved', 'The update was recorded in the audit log.');
+                        const apps = await reloadApplications();
+                        const fresh = apps.find((a) => a.id === selectedApp.id);
+                        if (fresh) void openApplication(fresh);
+                      }}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#262626]"
+                    >
+                      Save review notes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runApplicationReview(selectedApp, 'archived')}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#737373]"
+                    >
+                      Archive application
+                    </button>
+                  </div>
+
+                  {selectedApp.linked_provider_id && (
+                    <p className="text-xs text-[#16864A]">
+                      A provider profile is linked. Open Providers &amp; listings to edit, publish, suspend or delete it.
                     </p>
-                  </div>
-                </div>
+                  )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#262626] mb-1">Admin review notes</label>
-                  <textarea
-                    rows={2}
-                    value={adminNoteInput}
-                    onChange={(e) => setAdminNoteInput(e.target.value)}
-                    placeholder="Record reason or requested clarifications…"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
-                  />
+                  {appAuditLogs.length > 0 && (
+                    <div className="pt-3 border-t border-[#DBDBDB] space-y-2">
+                      <p className="text-xs font-semibold text-[#262626]">Review history (audit log)</p>
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                        {appAuditLogs.map((log) => (
+                          <p key={log.id} className="text-[11px] text-[#737373]">
+                            {formatShortDate(log.created_at)} · {log.action}
+                            {log.reason ? ` · ${log.reason}` : ''}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-
-                <div className="flex flex-wrap gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      createListingFromApplication(selectedApp.id, true);
-                      setSelectedApp((prev) => (prev ? { ...prev, status: 'approved' } : null));
-                    }}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#262626] text-white"
-                  >
-                    Approve &amp; publish listing
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      reviewApplication(selectedApp.id, 'approved', adminNoteInput);
-                      setSelectedApp((prev) => (prev ? { ...prev, status: 'approved', adminNotes: adminNoteInput } : null));
-                    }}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold ig-gradient text-white"
-                  >
-                    Approve (draft only)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      reviewApplication(selectedApp.id, 'more_info_required', adminNoteInput);
-                      setSelectedApp((prev) => (prev ? { ...prev, status: 'more_info_required', adminNotes: adminNoteInput } : null));
-                    }}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#262626]"
-                  >
-                    Request more info
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      reviewApplication(selectedApp.id, 'rejected', adminNoteInput);
-                      setSelectedApp((prev) => (prev ? { ...prev, status: 'rejected', adminNotes: adminNoteInput } : null));
-                    }}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold text-[#E1306C] border border-[#E1306C]/40"
-                  >
-                    Reject
-                  </button>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* E. DYNAMIC CATEGORIES */}
       {tab === 'categories' && (
@@ -1007,60 +1708,8 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
         </div>
       )}
 
-      {/* G. USERS */}
-      {tab === 'users' && (
-        <div className="bg-white rounded-xl border border-[#DBDBDB] overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-[#FAFAFA] border-b border-[#DBDBDB] text-xs font-semibold text-[#737373]">
-              <tr>
-                <th className="py-3 px-4">Name</th>
-                <th className="py-3 px-4">Email</th>
-                <th className="py-3 px-4">Role</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Joined</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#DBDBDB]">
-              {db.users.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-3.5 px-4 font-semibold text-[#262626] whitespace-nowrap">{u.fullName}</td>
-                  <td className="py-3.5 px-4 text-[#737373] whitespace-nowrap">{u.email}</td>
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <select
-                      value={u.role}
-                      disabled={u.id === currentUser.id}
-                      onChange={(e) => updateUserRole(u.id, e.target.value as typeof u.role)}
-                      className="px-2 py-1 text-xs rounded border border-[#DBDBDB] bg-[#FAFAFA]"
-                    >
-                      <option value="customer">customer</option>
-                      <option value="provider">provider</option>
-                      <option value="admin">admin</option>
-                    </select>
-                  </td>
-                  <td className={`py-3.5 px-4 capitalize font-medium whitespace-nowrap ${u.status === 'suspended' ? 'text-[#E1306C]' : 'text-[#E1306C]'}`}>
-                    {u.status}
-                  </td>
-                  <td className="py-3.5 px-4 text-[#737373] whitespace-nowrap">{formatShortDate(u.createdAt)}</td>
-                  <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                    {u.id !== currentUser.id ? (
-                      <button
-                        type="button"
-                        onClick={() => toggleUserStatus(u.id)}
-                        className="text-xs font-semibold text-[#262626] hover:underline"
-                      >
-                        {u.status === 'active' ? 'Suspend' : 'Restore'}
-                      </button>
-                    ) : (
-                      <span className="text-xs text-[#737373]">You</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {/* G. USERS — real Supabase Auth accounts and protected roles */}
+      {tab === 'users' && <AdminUserManagement />}
 
       {/* H. BOOKINGS */}
       {tab === 'bookings' && (
@@ -1188,7 +1837,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
             <div>
               <p className="text-sm font-semibold text-[#262626]">Video hosting &amp; media storage</p>
               <p className="text-xs text-[#737373]">
-                Configure planned FileMoon, Bunny Stream, and Bunny Storage adapters.
+                Configure the Cloudflare R2 public and private media buckets and usage limits.
               </p>
             </div>
             <button
@@ -1255,7 +1904,7 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
               </label>
             </div>
             <p className="text-xs text-[#737373] pt-2 border-t border-[#DBDBDB]">
-              Planned payment provider: <strong>{db.settings.paymentProviderLabel}</strong> · Future database/auth: Supabase (not initialized).
+              Planned payment provider: <strong>{db.settings.paymentProviderLabel}</strong> · Planned database/auth: Supabase · Planned media storage: Cloudflare R2.
             </p>
           </div>
 
@@ -1285,29 +1934,54 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
 
       <Modal
         isOpen={Boolean(confirmAction)}
-        onClose={() => setConfirmAction(null)}
+        onClose={() => {
+          setConfirmAction(null);
+          setConfirmText('');
+        }}
         title={confirmAction?.title || 'Confirm action'}
         maxWidthClass="max-w-sm"
       >
         <div className="space-y-5">
           <p className="text-sm text-[#737373] leading-relaxed">{confirmAction?.message}</p>
+          {confirmAction?.requireText && (
+            <div>
+              <label className="block text-xs font-semibold text-[#262626] mb-1">
+                Type {confirmAction.requireText} to confirm
+              </label>
+              <input
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder={confirmAction.requireText}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DBDBDB] bg-[#FAFAFA]"
+              />
+            </div>
+          )}
           <div className="flex items-center justify-end gap-2.5">
             <button
               type="button"
-              onClick={() => setConfirmAction(null)}
+              onClick={() => {
+                setConfirmAction(null);
+                setConfirmText('');
+              }}
               className="px-4 py-2 rounded-lg text-sm font-medium text-[#737373] hover:text-[#262626]"
             >
               Cancel
             </button>
             <button
               type="button"
+              disabled={
+                Boolean(confirmAction?.requireText) &&
+                confirmText.trim().toUpperCase() !== confirmAction?.requireText?.toUpperCase()
+              }
               onClick={() => {
                 confirmAction?.onConfirm();
                 setConfirmAction(null);
+                setConfirmText('');
               }}
-              className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#E1306C] text-white hover:opacity-90"
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#E1306C] text-white hover:opacity-90 disabled:opacity-40"
             >
               {confirmAction?.confirmLabel || 'Confirm'}
+
             </button>
           </div>
         </div>

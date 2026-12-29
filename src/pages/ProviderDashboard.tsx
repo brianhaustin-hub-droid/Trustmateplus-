@@ -6,8 +6,10 @@ import {
   ClipboardList,
   Wallet,
   Upload,
+  Settings,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { AccountManagementPanel } from '../components/account/AccountManagementPanel';
 import { DashboardShell, DashboardNavItem } from '../components/layout/DashboardShell';
 import { SafeImage } from '../components/ui/SafeImage';
 import { HierarchicalLocationSelect } from '../components/ui/HierarchicalLocationSelect';
@@ -32,8 +34,7 @@ export const ProviderDashboard: React.FC = () => {
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
         <h1 className="font-display text-2xl font-semibold text-[#262626]">Provider sign in required</h1>
         <p className="text-sm text-[#737373] leading-relaxed">
-          Secure account authentication is currently being configured. Sign in will be available
-          here once verified provider accounts are enabled.
+          Sign in with an approved provider account to open the provider dashboard.
         </p>
         <button
           type="button"
@@ -46,12 +47,64 @@ export const ProviderDashboard: React.FC = () => {
     );
   }
 
+  if (currentUser.role !== 'provider' && currentUser.role !== 'admin') {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
+        <h1 className="font-display text-2xl font-semibold text-[#262626]">Provider access required</h1>
+        <p className="text-sm text-[#737373] leading-relaxed">
+          Customer accounts cannot open the provider dashboard. Submit a provider application and wait for administrator approval.
+        </p>
+        <div className="flex flex-wrap justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/become-a-provider')}
+            className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-[#262626] text-white"
+          >
+            Submit provider application
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/customer')}
+            className="px-5 py-2.5 rounded-lg text-sm font-semibold border border-[#DBDBDB] bg-white text-[#262626]"
+          >
+            Customer dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const provider =
     db.providers.find((p) => p.id === currentUser.linkedProviderId) ||
     db.providers.find((p) => p.ownerUserId === currentUser.id) ||
     (currentUser.role === 'admin' ? db.providers[0] : null);
 
   if (!provider) {
+    if (currentUser.linkedProviderId) {
+      return (
+        <div className="min-h-screen bg-[#FAFAFA]">
+          <div className="max-w-4xl mx-auto px-4 py-10 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#E1306C]">Provider Dashboard</p>
+                <h1 className="font-display text-2xl font-semibold text-[#262626] mt-1">Provider account active</h1>
+                <p className="text-xs text-[#737373] mt-1">
+                  Linked provider profile: <span className="font-mono-num">{currentUser.linkedProviderId}</span>. Server-side provider profile tools are not connected to this local workspace yet.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#262626] text-white"
+              >
+                Back to marketplace
+              </button>
+            </div>
+            <AccountManagementPanel />
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="max-w-2xl mx-auto px-4 py-20 text-center space-y-4">
         <h1 className="font-display text-2xl font-semibold text-[#262626]">
@@ -91,6 +144,7 @@ export const ProviderDashboard: React.FC = () => {
     { id: 'calendar', label: 'Availability calendar', icon: <CalendarDays className="w-4 h-4" /> },
     { id: 'bookings', label: 'Booking requests', icon: <ClipboardList className="w-4 h-4" />, badge: pendingBookings.length },
     { id: 'earnings', label: 'Earnings & payments', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'account', label: 'Account settings', icon: <Settings className="w-4 h-4" /> },
   ];
 
   const titles: Record<string, string> = {
@@ -99,6 +153,7 @@ export const ProviderDashboard: React.FC = () => {
     calendar: 'Availability calendar',
     bookings: 'Booking management',
     earnings: 'Earnings & payments',
+    account: 'Account settings',
   };
 
   return (
@@ -304,6 +359,8 @@ export const ProviderDashboard: React.FC = () => {
           </div>
         </div>
       )}
+
+      {tab === 'account' && <AccountManagementPanel />}
     </DashboardShell>
   );
 };

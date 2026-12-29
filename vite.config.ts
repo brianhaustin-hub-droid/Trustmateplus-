@@ -2,10 +2,47 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+/**
+ * Exposes ONLY the public Supabase connection values to browser code.
+ * Server-only secrets (SUPABASE_SECRET_KEY / service role, DATABASE_URL,
+ * Paystack, R2 keys) are never read or defined here.
+ */
+function resolvePublicSupabase(mode: string): {url: string; anonKey: string} {
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  const url = (
+    process.env.VITE_SUPABASE_URL ??
+    fileEnv.VITE_SUPABASE_URL ??
+    fileEnv.SUPABASE_URL ??
+    ''
+  ).trim();
+  // Publishable/anon key only. The saved project secret may be named
+  // PUBLISHABLE_KEY (or UPABASE_PUBLISHABLE_KEY in a generated env file).
+  const candidate = (
+    process.env.VITE_SUPABASE_ANON_KEY ??
+    fileEnv.VITE_SUPABASE_ANON_KEY ??
+    fileEnv.SUPABASE_PUBLISHABLE_KEY ??
+    fileEnv.UPABASE_PUBLISHABLE_KEY ??
+    ''
+  ).trim();
+  const looksSecret =
+    candidate.startsWith('sb_secret_') ||
+    candidate.includes('service_role') ||
+    candidate === (process.env.SUPABASE_SECRET_KEY ?? '\u0000');
   return {
+    url: /^https?:\/\/.+/i.test(url) ? url.replace(/\/+$/, '') : '',
+    anonKey: candidate && !looksSecret ? candidate : '',
+  };
+}
+
+export default defineConfig(({mode}) => {
+  const publicSupabase = resolvePublicSupabase(mode);
+  return {
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(publicSupabase.url),
+      'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(publicSupabase.anonKey),
+    },
     plugins: [
       react(),
       tailwindcss(),
