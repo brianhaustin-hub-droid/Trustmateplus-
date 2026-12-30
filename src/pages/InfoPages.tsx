@@ -20,7 +20,7 @@ export const HowItWorksPage: React.FC = () => {
     {
       num: '03',
       title: `Unlock contact access (${formatKes(db.settings.contactUnlockFeeKes)})`,
-      body: 'No account required — complete the one-time contact-access unlock per provider. M-Pesa payments via Paystack are planned for backend launch; checkout stays disabled until the secure payment backend is connected.',
+      body: 'No account required — complete the one-time contact-access unlock per provider. M-Pesa payments via Paystack use a secure STK Push prompt on your phone; contact details are released only after the server verifies payment.',
     },
     {
       num: '04',
