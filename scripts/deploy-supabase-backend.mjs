@@ -27,10 +27,10 @@ const ref = (() => {
   try { return new URL(URL_BASE).hostname.split('.')[0]; } catch { return ''; }
 })();
 
-// Only these 11 functions are ready. Never add the 8 unfinished functions
-// here: media-presign-upload, media-complete-upload, media-delete,
-// media-moderate, payments-create-guest-unlock, payments-verify,
-// paystack-webhook, claim-guest-payments.
+// Ready functions include the Phase 3 payment functions (Charge API M-PESA,
+// verification and webhook). They return SERVICE_NOT_CONFIGURED (501) until
+// PAYSTACK_SECRET_KEY and PAYSTACK_WEBHOOK_SECRET are added as server secrets.
+// claim-guest-payments still needs a separate security review before deploy.
 const READY_FUNCTIONS = [
   { slug: 'guest-session-create', verifyJwt: false },
   { slug: 'unlock-provider-contact', verifyJwt: false },
@@ -44,15 +44,15 @@ const READY_FUNCTIONS = [
   { slug: 'admin-bootstrap-owner', verifyJwt: false },
   { slug: 'account-manage', verifyJwt: true },
   { slug: 'auth-username-login', verifyJwt: false },
+  { slug: 'payments-create-guest-unlock', verifyJwt: false },
+  { slug: 'payments-verify', verifyJwt: false },
+  { slug: 'paystack-webhook', verifyJwt: false },
 ];
 const UNFINISHED_FUNCTIONS = [
   'media-presign-upload',
   'media-complete-upload',
   'media-delete',
   'media-moderate',
-  'payments-create-guest-unlock',
-  'payments-verify',
-  'paystack-webhook',
   'claim-guest-payments',
 ];
 

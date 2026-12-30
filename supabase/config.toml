@@ -1,9 +1,8 @@
 # Supabase project configuration for TrustMatePlus Edge Functions.
-# Deployment status: the 11 ready functions are deployed and active on the
-# hosted project (evcfdrcnvnioiawvujsq). scripts/deploy-supabase-backend.mjs
-# redeploys only the 11 ready functions and uses the verify_jwt settings below.
-# The 8 unfinished functions (media-*, payments-*, paystack-webhook,
-# claim-guest-payments) must not be deployed yet.
+# Deployment status: ready functions include the Phase 3 payment functions
+# (payments-create-guest-unlock, payments-verify, paystack-webhook). Payment
+# functions return SERVICE_NOT_CONFIGURED (501) until Paystack secrets exist.
+# claim-guest-payments still needs a separate security review before deploy.
 # Note: Supabase Storage is intentionally NOT used. All file storage is Cloudflare R2.
 
 project_id = "trustmateplus"
