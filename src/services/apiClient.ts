@@ -53,9 +53,15 @@ function asApiError(value: unknown, fallback: string): ApiError {
  * Invoke a Supabase Edge Function and unwrap the TrustMatePlus envelope
  * `{ ok: true, data }` / `{ ok: false, error }`. Never logs request bodies.
  */
+export interface InvokeEdgeOptions {
+  /** Extra request headers such as x-guest-session or x-unlock-token. */
+  headers?: Record<string, string>;
+}
+
 export async function invokeEdgeFunction<T>(
   name: EdgeFunctionName,
-  body: unknown
+  body: unknown,
+  options: InvokeEdgeOptions = {}
 ): Promise<ApiResult<T>> {
   if (!isBackendConfigured() || !supabase) {
     return {
@@ -70,6 +76,7 @@ export async function invokeEdgeFunction<T>(
   try {
     const { data, error } = await supabase.functions.invoke(name, {
       body: body as Record<string, unknown>,
+      ...(options.headers ? { headers: options.headers } : {}),
     });
     if (error) {
       const context = (error as { context?: Response }).context;
@@ -115,7 +122,8 @@ export async function invokeEdgeFunction<T>(
 /** @deprecated Use invokeEdgeFunction. Kept for existing imports. */
 export async function callEdgeFunction<T>(
   name: EdgeFunctionName,
-  body: unknown
+  body: unknown,
+  options: InvokeEdgeOptions = {}
 ): Promise<ApiResult<T>> {
-  return invokeEdgeFunction<T>(name, body);
+  return invokeEdgeFunction<T>(name, body, options);
 }
