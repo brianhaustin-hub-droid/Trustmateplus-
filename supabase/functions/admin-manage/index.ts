@@ -133,10 +133,11 @@ Deno.serve(async (request) => {
       .maybeSingle();
     if (error || !data) return null;
     const paystackSecretConfigured = hasEnv('PAYSTACK_SECRET_KEY');
-    const webhookSecretConfigured = hasEnv('PAYSTACK_WEBHOOK_SECRET');
+    // Paystack signs webhooks with the secret key (X-Paystack-Signature); there
+    // is no separate webhook signing secret to configure in the Paystack
+    // dashboard. New checkout only needs the Paystack secret key.
     const missingSecrets: string[] = [];
     if (!paystackSecretConfigured) missingSecrets.push('PAYSTACK_SECRET_KEY');
-    if (!webhookSecretConfigured) missingSecrets.push('PAYSTACK_WEBHOOK_SECRET');
     const configured = missingSecrets.length === 0;
     const checkoutEnabled = data.live_checkout_enabled === true;
     const status = !configured ? 'blocked' : checkoutEnabled ? 'enabled' : 'disabled';
@@ -151,7 +152,6 @@ Deno.serve(async (request) => {
       checkoutEnabled,
       status,
       paystackSecretConfigured,
-      webhookSecretConfigured,
       missingSecrets,
       feeKes: Number(data.contact_unlock_fee_kes ?? 0),
       feeMinor: Number(data.contact_unlock_fee_kes ?? 0) * 100,

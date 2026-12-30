@@ -561,7 +561,6 @@ export interface AdminPaymentSettings {
   checkoutEnabled: boolean;
   status: 'enabled' | 'disabled' | 'blocked' | string;
   paystackSecretConfigured: boolean;
-  webhookSecretConfigured: boolean;
   missingSecrets: string[];
   feeKes: number;
   feeMinor: number;

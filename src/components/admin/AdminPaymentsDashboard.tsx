@@ -367,9 +367,6 @@ export const AdminPaymentsDashboard: React.FC = () => {
               <span className="text-xs text-[#737373]">
                 Paystack secret: <strong className={settings?.paystackSecretConfigured ? 'text-[#16864A]' : 'text-[#B42318]'}>{settings?.paystackSecretConfigured ? 'configured' : 'missing'}</strong>
               </span>
-              <span className="text-xs text-[#737373]">
-                Webhook signing secret: <strong className={settings?.webhookSecretConfigured ? 'text-[#16864A]' : 'text-[#B42318]'}>{settings?.webhookSecretConfigured ? 'configured' : 'missing'}</strong>
-              </span>
             </div>
             {settings?.missingSecrets?.length ? (
               <p className="text-xs text-[#B42318] pt-1">

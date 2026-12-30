@@ -28,14 +28,6 @@ Deno.serve(async (request) => {
   if (request.method !== 'POST') return errorResponse(request, 405, 'METHOD_NOT_ALLOWED', 'Use POST.');
   if (!hasEnv('SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY')) return notConfigured(request, 'Supabase');
   if (!hasEnv('PAYSTACK_SECRET_KEY')) return notConfigured(request, 'Paystack');
-  if (!hasEnv('PAYSTACK_WEBHOOK_SECRET')) {
-    return errorResponse(
-      request,
-      503,
-      'PAYMENT_CONFIGURATION_INCOMPLETE',
-      'New M-PESA checkout is blocked until the Paystack webhook signing secret is configured.'
-    );
-  }
 
   const body = (await request.json().catch(() => null)) as {
     providerId?: string;
