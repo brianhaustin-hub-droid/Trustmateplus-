@@ -197,7 +197,7 @@ export function createSeedDatabase(): AppDatabase {
         id: 'faq-2',
         question: 'How does the KES 100 contact unlock work?',
         answer:
-          'Browsing profiles is free and public with no account required. When you want to reach a specific provider via WhatsApp or Phone, a one-time KES 100 contact-access fee per provider unlocks their details. Contact payments are temporarily unavailable while secure checkout is being configured.',
+          'Browsing profiles is free and public with no account required. When you want to reach a specific provider via WhatsApp or Phone, a one-time KES 100 contact-access fee per provider unlocks their details. Pay securely with M-PESA via Paystack; details are released only after server verification.',
         audience: 'customers',
         order: 2,
       },
@@ -221,7 +221,7 @@ export function createSeedDatabase(): AppDatabase {
         id: 'faq-5',
         question: 'How will payments be processed?',
         answer:
-          'M-Pesa via Paystack will be connected server-side with verified webhooks and guest checkout support before accepting real payments. No real charges occur until secure checkout is live.',
+          'M-Pesa payments run through Paystack securely on the server. A verified payment webhook or server verification unlocks contact details exactly once. Checkout shows a clear unavailable state if payment configuration is missing.',
         audience: 'safety',
         order: 5,
       },

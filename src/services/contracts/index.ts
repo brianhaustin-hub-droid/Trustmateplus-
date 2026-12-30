@@ -220,24 +220,35 @@ export interface GuestUnlockCheckoutRequest {
 }
 
 export interface GuestUnlockCheckoutResponse {
-  paymentId: string;
-  reference: string;
+  paymentId?: string;
+  reference?: string;
   /** KES 100 is decided server-side; client shows this amount only. */
   amountMinor: number;
   currency: 'KES';
-  status: PaymentStatus;
-  authorizationUrl?: string;
-  accessCode?: string;
+  status: 'pending' | 'failed';
+  /** Paystack Charge API status, e.g. pay_offline (awaiting customer approval). */
+  paystackStatus?: string;
+  awaitingApproval?: boolean;
+  instruction?: string;
+  failureReason?: string;
   expiresAt?: string;
+  alreadyUnlocked?: boolean;
 }
 
 export interface VerifyPaymentResponse {
   paymentId: string;
   reference: string;
-  status: PaymentStatus;
+  status: 'pending' | 'successful' | 'failed' | 'expired' | 'reversed' | string;
   amountMinor: number;
   currency: string;
   verified: boolean;
+  providerId?: string | null;
+  channel?: string;
+  expiresAt?: string | null;
+  failureReason?: string | null;
+  paystackStatus?: string | null;
+  awaitingApproval?: boolean;
+  gatewayUnavailable?: boolean;
   unlockId?: string;
   /**
    * One-time guest unlock credential, issued only after a verified successful

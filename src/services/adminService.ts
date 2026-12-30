@@ -440,3 +440,215 @@ export async function importAdminLocations(locations: unknown[], dryRun = false)
 export async function updateAdminPlatformSettings(payload: Record<string, unknown>): Promise<ApiResult<any>> {
   return adminAction('update_settings', payload);
 }
+
+/* ----------------------------------------------------------------------------
+ * Phase 4 payment operations dashboard (admin-only, server-backed)
+ * All responses are masked server-side: no raw provider phone numbers, guest
+ * session tokens, unlock tokens/hashes, API keys or signature headers.
+ * -------------------------------------------------------------------------- */
+
+export interface AdminPaymentRow {
+  id: string;
+  reference: string;
+  paystack_reference: string | null;
+  provider_id: string | null;
+  provider_name: string | null;
+  payment_type: string;
+  payer_type: string;
+  payer_name: string;
+  masked_email: string | null;
+  masked_phone: string | null;
+  amount_minor: number;
+  amount_kes: number;
+  currency: string;
+  status: string;
+  channel: string;
+  description: string;
+  mpesa_status: string;
+  verification_result: string;
+  finalized_source: string | null;
+  initialized_at: string;
+  verified_at: string | null;
+  expires_at: string | null;
+  reversed_at: string | null;
+  failed_reason: string | null;
+  failure_code: string | null;
+  created_at: string;
+  updated_at: string;
+  unlock_id: string | null;
+  unlock_status: string;
+  unlock_channel: string | null;
+  unlocked_at: string | null;
+  unlock_token_issued: boolean;
+  webhook_event_count: number;
+  last_webhook_status: string | null;
+  duplicate_webhook_deliveries: number;
+}
+
+export interface AdminPaymentSummary {
+  successful_count: number;
+  pending_count: number;
+  failed_count: number;
+  expired_count: number;
+  reversed_count: number;
+  total_collected_minor: number;
+  total_collected_kes: number;
+  verified_webhook_count: number;
+  unverified_webhook_count: number;
+  duplicate_webhook_deliveries: number;
+  active_unlock_count: number;
+  revoked_unlock_count: number;
+  live_checkout_enabled: boolean;
+  contact_unlock_fee_kes: number;
+}
+
+export interface AdminWebhookEventRow {
+  source: 'verified' | 'unverified' | string;
+  id: string;
+  event_type: string;
+  reference: string | null;
+  reference_unverified: boolean;
+  signature_scheme: string;
+  signature_timestamp: string | null;
+  signature_verified: boolean;
+  status: string;
+  verification_result: string;
+  failure_reason: string;
+  processing_note: string | null;
+  duplicate_count: number;
+  attempt_count: number;
+  payment_id: string | null;
+  received_at: string;
+  processed_at: string | null;
+  last_seen_at: string;
+}
+
+export interface AdminContactUnlockRow {
+  id: string;
+  payment_id: string;
+  payment_reference: string;
+  provider_id: string;
+  provider_name: string | null;
+  payer_type: string;
+  payer_name: string;
+  masked_email: string | null;
+  masked_phone: string | null;
+  channel: string;
+  amount_minor: number;
+  amount_kes: number;
+  currency: string;
+  unlocked_at: string;
+  payment_status: string;
+  authorization_active: boolean;
+  unlock_token_issued: boolean;
+  created_at: string;
+}
+
+export interface AdminPaymentAuditRow {
+  id: number;
+  actor_user_id: string | null;
+  actor_role: string;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  before_state: Record<string, unknown> | null;
+  after_state: Record<string, unknown> | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface AdminPaymentSettings {
+  checkoutEnabled: boolean;
+  status: 'enabled' | 'disabled' | 'blocked' | string;
+  paystackSecretConfigured: boolean;
+  missingSecrets: string[];
+  feeKes: number;
+  feeMinor: number;
+  currency: string;
+  checkoutNote: string | null;
+  webhookUrl: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface AdminPagedResult<T> {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: T[];
+}
+
+export interface AdminReconcileResult {
+  paymentId: string;
+  reference: string;
+  beforeStatus: string;
+  status: string;
+  outcome: string;
+  message: string;
+  gatewayStatus: string | null;
+  finalizeResult: string | null;
+  unlockCreated: boolean;
+  verified: boolean;
+}
+
+export async function listAdminPayments(params: {
+  search?: string;
+  status?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<ApiResult<AdminPagedResult<AdminPaymentRow>>> {
+  return adminAction('list_payment_transactions', { ...params });
+}
+
+export async function listAdminWebhookEvents(params: {
+  search?: string;
+  status?: string;
+  verified?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<ApiResult<AdminPagedResult<AdminWebhookEventRow>>> {
+  return adminAction('list_webhook_events', { ...params });
+}
+
+export async function listAdminContactUnlocks(params: {
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<ApiResult<AdminPagedResult<AdminContactUnlockRow>>> {
+  return adminAction('list_contact_unlocks', { ...params });
+}
+
+export async function listAdminPaymentAuditLogs(params: {
+  search?: string;
+  action?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<ApiResult<AdminPagedResult<AdminPaymentAuditRow>>> {
+  return adminAction('list_payment_audit_logs', { ...params });
+}
+
+export async function getAdminPaymentSettings(): Promise<ApiResult<AdminPaymentSettings>> {
+  return adminAction('get_payment_settings');
+}
+
+export async function setAdminPaymentCheckoutEnabled(
+  enabled: boolean,
+  reason?: string
+): Promise<ApiResult<AdminPaymentSettings>> {
+  return adminAction('set_payment_checkout_enabled', { enabled, reason });
+}
+
+export async function reconcileAdminPayment(params: {
+  paymentId?: string;
+  reference?: string;
+}): Promise<ApiResult<AdminReconcileResult>> {
+  return adminAction('reconcile_payment', { ...params });
+}
+
+export async function getAdminPaymentSummary(): Promise<ApiResult<AdminPaymentSummary>> {
+  // Summary is returned by the dedicated service-role RPC through admin-manage's
+  // payment listing? Keep a dedicated read-only action on the gateway.
+  return adminAction('get_payment_summary');
+}

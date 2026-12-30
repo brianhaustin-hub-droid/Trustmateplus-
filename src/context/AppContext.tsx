@@ -34,7 +34,15 @@ import {
   resetDatabase,
   saveDatabase,
 } from '../services/storage';
-import { requestContactUnlockPayment } from '../services/paymentService';
+import {
+  createContactUnlockCheckout,
+  ensureGuestSessionToken as ensureGuestSessionTokenFromService,
+  unlockProviderContact as unlockProviderContactService,
+  verifyContactUnlockPayment as verifyContactUnlockPaymentService,
+  type ContactUnlockCheckoutResult,
+  type UnlockContactResult,
+  type VerifyContactUnlockResult,
+} from '../services/paymentService';
 import {
   BOOKING_BACKEND_CONFIGURED,
   BOOKING_UNAVAILABLE_MESSAGE,
@@ -136,7 +144,21 @@ interface AppContextValue {
   // Customer / User Actions
   toggleSaveProvider: (providerId: string) => void;
   toggleBlockProvider: (providerId: string) => void;
-  completeDemoContactUnlock: (providerId: string, channel: 'whatsapp' | 'call', mpesaHint?: string) => Promise<{ ok: boolean; reference?: string; error?: string }>;
+  startContactUnlockPayment: (params: {
+    providerId: string;
+    guestEmail: string;
+    guestPhone: string;
+    channel: 'whatsapp' | 'call' | 'both';
+  }) => Promise<{ ok: true; data: ContactUnlockCheckoutResult } | { ok: false; code: string; message: string }>;
+  verifyContactUnlockPayment: (
+    reference: string,
+    options?: { reissueUnlockToken?: boolean }
+  ) => Promise<{ ok: true; data: VerifyContactUnlockResult } | { ok: false; code: string; message: string }>;
+  unlockProviderContact: (params: {
+    providerId: string;
+    reference?: string;
+    reissueUnlockToken?: boolean;
+  }) => Promise<{ ok: true; data: UnlockContactResult } | { ok: false; code: string; message: string }>;
   createBookingRequest: (params: {
     providerId: string;
     categoryId: string;
@@ -410,7 +432,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isProviderUnlocked = useCallback(
     (providerId: string) => {
-      if (!PAYMENT_CONFIGURED) return false;
+      // UI state only. Contact details are always fetched from the server,
+      // which requires a verified successful payment.
       const actorId = currentUser ? currentUser.id : guestSessionId;
       return db.unlocks.some((u) => u.userId === actorId && u.providerId === providerId);
     },
@@ -549,66 +572,105 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentUser, db.blockedProviderIdsByUser, pushToast]
   );
 
-  // Contact Unlock Payment (no fake unlock success without verified provider confirmation)
-  const completeDemoContactUnlock = useCallback(
-    async (providerId: string, channel: 'whatsapp' | 'call', mpesaHint?: string) => {
-      if (!PAYMENT_CONFIGURED) {
-        pushToast('info', 'Payments unavailable', PAYMENT_UNAVAILABLE_MESSAGE);
-        return { ok: false, error: PAYMENT_UNAVAILABLE_MESSAGE };
-      }
-
-      const provider = db.providers.find((p) => p.id === providerId);
-      if (!provider) return { ok: false, error: 'Provider not found.' };
-
+  // Contact Unlock Payment: real Paystack M-PESA flow through Edge Functions.
+  // Local unlock state is updated ONLY after the server verifies payment.
+  const recordVerifiedUnlock = useCallback(
+    (verify: VerifyContactUnlockResult) => {
+      if (!verify.verified || !verify.providerId) return;
+      const provider = db.providers.find((p) => p.id === verify.providerId);
       const actorId = currentUser ? currentUser.id : guestSessionId;
-      const actorName = currentUser ? currentUser.displayName : 'Guest';
-      const fee = db.settings.contactUnlockFeeKes;
-      const result = await requestContactUnlockPayment({
-        payerSessionId: actorId,
-        payerLabel: actorName,
-        providerId: provider.id,
-        providerName: provider.displayName,
-        amountKes: fee,
-        mpesaPhoneHint: mpesaHint,
-      });
-
-      if (!result.success || result.status !== 'completed' || !result.transaction || !result.reference) {
-        pushToast('info', 'Payments unavailable', result.message);
-        return { ok: false, error: result.message };
-      }
-
+      const amountKes = Number(verify.amountMinor || 0) / 100;
+      const channel: ContactUnlock['channel'] =
+        verify.channel === 'whatsapp' || verify.channel === 'call' ? verify.channel : 'both';
       const unlock: ContactUnlock = {
-        id: generateId('unl'),
+        id: verify.unlockId ?? `unl-${verify.paymentId}`,
         userId: actorId,
-        providerId: provider.id,
-        providerName: provider.displayName,
-        amountKes: fee,
+        providerId: verify.providerId,
+        providerName: provider?.displayName ?? '',
+        amountKes,
         channel,
-        paymentReference: result.reference,
+        paymentReference: verify.reference,
         unlockedAt: new Date().toISOString(),
         isDemo: false,
       };
-
-      const verifiedTransaction = result.transaction;
+      const transaction: PaymentTransaction = {
+        id: verify.paymentId,
+        userId: actorId,
+        userName: currentUser?.displayName ?? 'Guest',
+        providerId: verify.providerId,
+        providerName: provider?.displayName ?? '',
+        type: 'contact_unlock',
+        amountKes,
+        provider: 'paystack_mpesa',
+        reference: verify.reference,
+        status: 'completed',
+        description: `Contact unlock for ${provider?.displayName ?? 'provider'}`,
+        createdAt: new Date().toISOString(),
+        isDemo: false,
+      };
       setDb((prev) => ({
         ...prev,
-        unlocks: [unlock, ...prev.unlocks.filter((u) => !(u.userId === actorId && u.providerId === provider.id))],
-        transactions: [verifiedTransaction, ...prev.transactions],
+        unlocks: [
+          unlock,
+          ...prev.unlocks.filter(
+            (u) => !(u.userId === actorId && u.providerId === verify.providerId)
+          ),
+        ],
+        transactions: [
+          transaction,
+          ...prev.transactions.filter((t) => t.reference !== verify.reference),
+        ],
       }));
-
-      return { ok: true, reference: result.reference };
     },
-    [currentUser, guestSessionId, db.providers, db.settings.contactUnlockFeeKes, pushToast]
+    [currentUser, guestSessionId, db.providers]
+  );
+
+  const startContactUnlockPayment = useCallback(
+    async (params: {
+      providerId: string;
+      guestEmail: string;
+      guestPhone: string;
+      channel: 'whatsapp' | 'call' | 'both';
+    }) => {
+      if (!PAYMENT_CONFIGURED) {
+        return { ok: false as const, code: 'PAYMENT_UNAVAILABLE', message: PAYMENT_UNAVAILABLE_MESSAGE };
+      }
+      const provider = db.providers.find((p) => p.id === params.providerId);
+      if (!provider) {
+        return { ok: false as const, code: 'PROVIDER_NOT_FOUND', message: 'Provider not found.' };
+      }
+      return createContactUnlockCheckout(params);
+    },
+    [db.providers]
+  );
+
+  const verifyContactUnlockPayment = useCallback(
+    async (reference: string, options?: { reissueUnlockToken?: boolean }) => {
+      if (!PAYMENT_CONFIGURED) {
+        return { ok: false as const, code: 'PAYMENT_UNAVAILABLE', message: PAYMENT_UNAVAILABLE_MESSAGE };
+      }
+      const res = await verifyContactUnlockPaymentService(reference, options);
+      if (res.ok && res.data.verified) {
+        recordVerifiedUnlock(res.data);
+      }
+      return res;
+    },
+    [recordVerifiedUnlock]
+  );
+
+  const unlockProviderContact = useCallback(
+    async (params: { providerId: string; reference?: string; reissueUnlockToken?: boolean }) => {
+      if (!PAYMENT_CONFIGURED) {
+        return { ok: false as const, code: 'PAYMENT_UNAVAILABLE', message: PAYMENT_UNAVAILABLE_MESSAGE };
+      }
+      return unlockProviderContactService(params);
+    },
+    []
   );
 
   const ensureGuestSessionToken = useCallback(async () => {
     if (currentUser || !supabase) return null;
-    let token = window.localStorage.getItem('trustmateplus_guest_session_token');
-    if (token) return token;
-    const { data } = await supabase.functions.invoke('guest-session-create', { method: 'POST' });
-    token = data?.data?.guestSessionToken ?? null;
-    if (token) window.localStorage.setItem('trustmateplus_guest_session_token', token);
-    return token;
+    return ensureGuestSessionTokenFromService();
   }, [currentUser]);
 
   const createBookingRequest = useCallback(
@@ -1027,6 +1089,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [currentUser]);
 
+  const refreshBackendUnlocks = useCallback(async () => {
+    if (!supabase || !currentUser) return;
+    try {
+      const { data, error } = await supabase
+        .from('contact_unlocks')
+        .select('id, provider_id, channel, amount_minor, unlocked_at, payment_id, payments(reference, status)')
+        .eq('user_id', currentUser.id);
+      if (error || !data) return;
+      const mapped: ContactUnlock[] = (data as any[])
+        .filter((row) => !row.payments || row.payments.status === 'successful')
+        .map((row) => ({
+          id: row.id,
+          userId: currentUser.id,
+          providerId: row.provider_id,
+          providerName: db.providers.find((p) => p.id === row.provider_id)?.displayName ?? '',
+          amountKes: Number(row.amount_minor || 0) / 100,
+          channel: row.channel === 'whatsapp' || row.channel === 'call' ? row.channel : 'both',
+          paymentReference: row.payments?.reference ?? '',
+          unlockedAt: row.unlocked_at,
+          isDemo: false,
+        }));
+      setDb((prev) => ({
+        ...prev,
+        unlocks: [
+          ...mapped,
+          ...prev.unlocks.filter((u) => u.userId !== currentUser.id),
+        ],
+      }));
+    } catch {
+      // Keep local unlock state as fallback.
+    }
+  }, [currentUser, db.providers]);
+
   const refreshBackendPayments = useCallback(async () => {
     if (!supabase || currentUser?.role !== 'admin') return;
     try {
@@ -1043,7 +1138,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         providerName: row.provider_profiles?.display_name || '',
         type: row.payment_type === 'booking' ? 'booking_demo' : 'contact_unlock',
         amountKes: Number(row.amount_minor || 0) / 100,
-        provider: 'paystack_mpesa_demo',
+        provider: 'paystack_mpesa',
         reference: row.reference,
         status: row.status === 'successful' ? 'completed' : row.status === 'failed' ? 'failed' : 'pending',
         description: row.description || '',
@@ -1063,6 +1158,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void refreshBackendSavedBlocked();
     void refreshBackendReports();
     void refreshBackendPayments();
+    void refreshBackendUnlocks();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser]);
 
   const reviewApplication = useCallback(
@@ -2339,7 +2436,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getProviderById,
         toggleSaveProvider,
         toggleBlockProvider,
-        completeDemoContactUnlock,
+        startContactUnlockPayment,
+        verifyContactUnlockPayment,
+        unlockProviderContact,
         createBookingRequest,
         updateBookingStatus,
         submitReport,

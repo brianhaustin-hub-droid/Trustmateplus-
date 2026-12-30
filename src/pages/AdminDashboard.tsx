@@ -31,10 +31,10 @@ import { AdminMediaLibrary } from '../components/admin/AdminMediaLibrary';
 import { AdminVideoCategories } from '../components/admin/AdminVideoCategories';
 import { AdminProviderMediaTab } from '../components/admin/AdminProviderMediaTab';
 import { AdminStorageSettings } from '../components/admin/AdminStorageSettings';
-import { AdminVideoLab } from '../components/admin/AdminVideoLab';
 import { AdminLocationManager } from '../components/admin/AdminLocationManager';
 import { AdminUserManagement } from '../components/admin/AdminUserManagement';
 import { AdminBrandingSettings } from '../components/admin/AdminBrandingSettings';
+import { AdminPaymentsDashboard } from '../components/admin/AdminPaymentsDashboard';
 import {
   approveApplicationCreateProvider,
   archiveAdminApplication,
@@ -381,7 +381,6 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
     { id: 'locations', label: 'Location management', icon: <MapPin className="w-4 h-4" /> },
     { id: 'media', label: 'Media library', icon: <Film className="w-4 h-4" />, badge: db.videos.length > 0 ? db.videos.length : undefined },
     { id: 'video-categories', label: 'Video categories', icon: <FolderKanban className="w-4 h-4" /> },
-    { id: 'video-lab', label: 'Video lab (experimental)', icon: <Film className="w-4 h-4" /> },
     { id: 'categories', label: 'Service categories', icon: <Tags className="w-4 h-4" /> },
     { id: 'content', label: 'Content & FAQs', icon: <FileText className="w-4 h-4" /> },
     { id: 'users', label: 'Users', icon: <Users className="w-4 h-4" /> },
@@ -406,7 +405,6 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
     media: 'Media library',
     locations: 'Location management',
     'video-categories': 'Video categories',
-    'video-lab': 'Video lab (experimental)',
     categories: 'Service categories',
     content: 'Content & descriptions',
     users: 'User management',
@@ -1785,37 +1783,8 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
         </div>
       )}
 
-      {/* PAYMENTS & CONTACT UNLOCKS */}
-      {tab === 'payments' && (
-        <div className="bg-white rounded-xl border border-[#DBDBDB] overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-[#FAFAFA] border-b border-[#DBDBDB] text-xs font-semibold text-[#737373]">
-              <tr>
-                <th className="py-3 px-4">Reference</th>
-                <th className="py-3 px-4">User</th>
-                <th className="py-3 px-4">Provider</th>
-                <th className="py-3 px-4">Type</th>
-                <th className="py-3 px-4 text-right">Amount</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#DBDBDB]">
-              {db.transactions.map((t) => (
-                <tr key={t.id}>
-                  <td className="py-3.5 px-4 font-mono-num text-xs text-[#262626] whitespace-nowrap">{t.reference}</td>
-                  <td className="py-3.5 px-4 text-[#262626] whitespace-nowrap">{t.userName}</td>
-                  <td className="py-3.5 px-4 text-[#262626] font-medium whitespace-nowrap">{t.providerName}</td>
-                  <td className="py-3.5 px-4 text-xs text-[#737373] whitespace-nowrap">{t.type.replace(/_/g, ' ')}</td>
-                  <td className="py-3.5 px-4 text-right font-mono-num font-bold text-[#16864A] whitespace-nowrap">{formatKes(t.amountKes)}</td>
-                  <td className={`py-3.5 px-4 capitalize font-semibold whitespace-nowrap ${t.status === 'completed' ? 'text-[#16864A]' : 'text-[#737373]'}`}>{t.status}</td>
-                  <td className="py-3.5 px-4 text-[#737373] whitespace-nowrap">{formatShortDate(t.createdAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {/* PAYMENTS & CONTACT UNLOCKS — Phase 4 server-backed dashboard */}
+      {tab === 'payments' && <AdminPaymentsDashboard />}
 
       {/* PHASE 2: MEDIA LIBRARY */}
       {tab === 'media' && (
@@ -1829,9 +1798,6 @@ export const AdminDashboard: React.FC<{ initialTab?: string }> = ({ initialTab =
 
       {/* PHASE 2: VIDEO CATEGORIES */}
       {tab === 'video-categories' && <AdminVideoCategories />}
-
-      {/* TEMPORARY EXTERNAL VIDEO LAB */}
-      {tab === 'video-lab' && <AdminVideoLab />}
 
       {/* PHASE 1 CONTINUATION: LOCATION MANAGEMENT */}
       {tab === 'locations' && <AdminLocationManager />}

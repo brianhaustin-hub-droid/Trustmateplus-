@@ -36,7 +36,10 @@ export function getSupabasePublicConfig(): SupabasePublicConfig {
 export const AUTH_CONFIGURED = Boolean(
   getSupabasePublicConfig().url && getSupabasePublicConfig().anonKey
 );
-export const PAYMENT_CONFIGURED = false;
+// Payments run through the deployed Supabase Edge Functions + Paystack.
+// The server is authoritative: if Paystack secrets are missing, the Edge
+// Functions return SERVICE_NOT_CONFIGURED and the UI shows an unavailable state.
+export const PAYMENT_CONFIGURED = AUTH_CONFIGURED;
 export const BOOKING_BACKEND_CONFIGURED = true;
 export const MEDIA_BACKEND_CONFIGURED = false;
 
@@ -51,7 +54,7 @@ export const AUTH_UNAVAILABLE_MESSAGE = AUTH_CONFIGURED
   : 'Secure account authentication is not configured yet. Add the Supabase project URL and publishable key, then try again.';
 
 export const PAYMENT_UNAVAILABLE_MESSAGE =
-  'Contact payments are temporarily unavailable while secure checkout is being configured.';
+  'M-PESA checkout is not configured yet. Contact details stay locked until secure payments are enabled.';
 
 export const BOOKING_UNAVAILABLE_MESSAGE =
   'Booking requests are temporarily unavailable while secure scheduling is being configured.';
