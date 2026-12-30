@@ -197,22 +197,25 @@ Details and test cases: `docs/PAYSTACK_WEBHOOKS.md`.
    `guest_sessions` (short expiry). The browser sends the token as the
    `x-guest-session` header; a predictable localStorage ID is not accepted.
 2. Guest clicks WhatsApp/Call unlock. The browser sends `providerId`, guest
-   email, optional phone and the guest session token to
+   email, Kenyan M-PESA phone and the guest session token to
    `payments-create-guest-unlock`.
 3. Server reads the KES 100 fee from `platform_settings` (10000 minor units),
-   creates a `pending` payment row, and calls Paystack
-   `/transaction/initialize` with `channels: ["mobile_money"]`.
-4. Browser opens the Paystack authorization URL/access code. The customer pays
-   with M-PESA. No TrustMatePlus account is created.
+   creates a `pending` payment row with a 180-second window, and calls Paystack
+   Charge API `POST /charge` with `mobile_money: { phone, provider: "mpesa" }`.
+4. A `pay_offline` response means the customer must approve the M-PESA prompt
+   on their phone. No TrustMatePlus account is created.
 5. Paystack sends a signed `charge.success` webhook to `paystack-webhook`.
-6. The function verifies the raw-body HMAC SHA-512 signature, stores the payload
-   hash (unique, replay protection), verifies reference, amount and currency,
-   updates the payment to `successful` only if still `pending` (enforced by a
-   DB trigger), and inserts one `contact_unlocks` row (unique on `payment_id`;
-   a trigger also requires a successful matching payment).
-7. Browser polls `payments-verify`. On first success for the same guest session,
-   the server creates a one-time random 256-bit unlock token, stores only its
+6. The function verifies the timestamped `Paystack-Signature` or legacy
+   `x-paystack-signature` HMAC SHA-512 signature on the raw body, stores the
+   payload hash (unique, replay protection), verifies reference, amount and
+   currency, and calls the shared SQL function `finalize_payment()` which
+   updates the payment to `successful` only if still `pending` under a row lock
+   and inserts one `contact_unlocks` row (unique on `payment_id`).
+7. Browser polls `payments-verify` (which also verifies with Paystack and calls
+   `finalize_payment()`). On first success for the same guest session, the
+   server creates a one-time random 256-bit unlock token, stores only its
    SHA-256 hash in `contact_unlocks.unlock_token_hash`, and returns it once.
+   `reissueUnlockToken: true` rotates the hash for safe recovery.
 8. Browser calls `unlock-provider-contact` with the guest session token and
    `x-unlock-token`. The function requires a `successful` payment, matching
    provider and a matching token hash (or the authenticated owner), then reads
@@ -221,7 +224,7 @@ Details and test cases: `docs/PAYSTACK_WEBHOOKS.md`.
 10. A signed-in customer with a verified matching email can call
    `claim-guest-payments` to link past guest payments to the account.
 
-Statuses supported: `pending`, `successful`, `failed`, `expired`.
+Statuses supported: `pending`, `successful`, `failed`, `expired`, `reversed`.
 
 ## 10. API and Edge Function plan
 

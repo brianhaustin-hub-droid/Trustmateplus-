@@ -1,4 +1,4 @@
-# Edge Function Review (Phase 1 + Phase 2)
+# Edge Function Review (Phase 1 + Phase 2 + Phase 3)
 
 All 19 functions pass `npx --yes deno check --node-modules-dir=none
 supabase/functions/*/index.ts` with Deno 2.9.10. The Supabase CLI 3.8.0 runs
@@ -7,13 +7,14 @@ ACTIVE on the hosted project (`evcfdrcnvnioiawvujsq`); public endpoint probes
 pass (405, 401 and CORS preflight 204). Full actions with a real user are not
 tested yet.
 
-`scripts/deploy-supabase-backend.mjs` deploys only the 11 ready functions
-(functions that do not depend on unfinished R2 or Paystack paths). The 8
-unfinished functions (`media-presign-upload`, `media-complete-upload`,
-`media-delete`, `media-moderate`, `payments-create-guest-unlock`,
-`payments-verify`, `paystack-webhook`, `claim-guest-payments`) are not
-deployed on the hosted project. None of the stubs reports a fake success: unfinished paths return an
-error status (401, 402, 403, 501). Phase 2 added `auth-username-login` and
+Phase 3 completed the Paystack Kenyan M-PESA payment functions:
+`payments-create-guest-unlock`, `payments-verify` and `paystack-webhook` use
+the Charge API `mobile_money` object with `provider: "mpesa"`, the shared SQL
+function `finalize_payment()` and timestamped/legacy webhook signature checks.
+They are deployed and ACTIVE, but return `SERVICE_NOT_CONFIGURED` (501) until
+`PAYSTACK_SECRET_KEY` and `PAYSTACK_WEBHOOK_SECRET` are added as server secrets.
+`claim-guest-payments` still needs a separate security review. Unfinished R2
+paths return 501/502, never fake success. Phase 2 added `auth-username-login` and
 `account-manage` and expanded `admin-manage` user management. Details are in
 `docs/AUTHENTICATION_PHASE2.md`.
 
@@ -24,9 +25,9 @@ error status (401, 402, 403, 501). Phase 2 added `auth-username-login` and
 | `media-complete-upload` | user JWT | Depends on Cloudflare R2 / Requires implementation | Now fails closed until R2 env exists. Must complete multipart upload and HEAD-verify object before changing status. |
 | `media-delete` | user JWT | Depends on Cloudflare R2 / Requires implementation | Soft-archive works on DB; R2 object delete must be added before hard delete. |
 | `media-moderate` | user JWT, admin only | Depends on Cloudflare R2 (publish only) | Approve/reject/archive record `reviewed_by` and audit log. Publish returns 501 until private-to-public R2 copy exists. |
-| `payments-create-guest-unlock` | public (false) | Depends on Paystack | Server reads KES 100 from settings, requires valid guest session, inserts pending payment, calls Paystack initialize. Test with Paystack test keys only. |
-| `payments-verify` | public (false) | Depends on Paystack / Requires implementation | Authorizes guest session or user, verifies with Paystack, issues one-time guest unlock token (hashed). Shared finalize helper still needed for success path. |
-| `paystack-webhook` | Paystack signature (false) | Depends on Paystack / Security review | HMAC SHA-512 on raw body, unique payload hash for replay, amount/currency/reference checks, idempotent pending→successful update, unique unlock insert. Test in Paystack test mode. |
+| `payments-create-guest-unlock` | public (false) | Deployed / needs Paystack test secrets | Server reads KES 100 from settings, validates/normalizes Kenyan phone, inserts pending payment with 180s window and calls Paystack Charge API `/charge` with `mobile_money` + `provider: "mpesa"`. Returns `pay_offline` as pending, never success. |
+| `payments-verify` | public (false) | Deployed / needs Paystack test secrets | Authorizes guest session or user, verifies with Paystack `/transaction/verify/:reference`, validates reference/amount/currency, calls shared `finalize_payment()` and issues/rotates the hashed one-time guest unlock token for recovery. |
+| `paystack-webhook` | Paystack signature (false) | Deployed / needs Paystack webhook secret | Reads raw body, verifies timestamped `Paystack-Signature` (tolerance + HMAC SHA-512 constant time) or legacy `x-paystack-signature`, replay-protects by payload hash, validates amount/currency/reference, calls shared `finalize_payment()` idempotently and records results for admins. |
 | `unlock-provider-contact` | public (false) | Ready for local testing | Requires user JWT OR guest session + paid unlock token. Reads `provider_private_contacts` (admin/owner only) and releases numbers only for `contact_visibility = 'paid_unlock'` and a successful matching payment. |
 | `bookings-create` | public (false) | Ready for local testing | Requires user JWT or valid guest session token. Creates pending booking only. |
 | `bookings-update` | user JWT | Ready for local testing | Customer may cancel own booking; provider owner may accept/decline/complete; admin may update. |
@@ -60,6 +61,6 @@ error status (401, 402, 403, 501). Phase 2 added `auth-username-login` and
    disposable local database.
 3. Implement R2 SigV4 signing (`media-presign-upload`, `media-complete-upload`,
    `media-delete`, `media-moderate` public copy).
-4. Implement the shared payment finalize helper used by `payments-verify`.
+4. Add Paystack test secrets and complete a real test-mode M-PESA transaction; see `docs/PAYSTACK_WEBHOOKS.md`.
 5. Finish `admin-manage` actions and whitelist payload keys.
 6. Review `claim-guest-payments` proof requirements.

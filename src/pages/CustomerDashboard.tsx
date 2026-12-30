@@ -81,7 +81,7 @@ export const CustomerDashboard: React.FC = () => {
     <DashboardShell
       areaLabel="Customer Dashboard"
       title={titles[tab]}
-      subtitle="Track your booking requests, saved companions, and KES 100 demo contact unlocks."
+      subtitle="Track your booking requests, saved companions, and KES 100 contact unlocks."
       navItems={navItems}
       activeId={tab}
       onSelect={setTab}
@@ -102,7 +102,7 @@ export const CustomerDashboard: React.FC = () => {
               { label: 'Active bookings', value: myBookings.filter((b) => b.status === 'pending' || b.status === 'accepted').length, isPayment: false },
               { label: 'Saved providers', value: mySavedProviders.length, isPayment: false },
               { label: 'Unlocked contacts', value: myUnlocks.length, isPayment: false },
-              { label: 'Demo unlock spend', value: formatKes(myUnlocks.reduce((s, u) => s + u.amountKes, 0)), isPayment: true },
+              { label: 'Contact unlock spend', value: formatKes(myUnlocks.reduce((s, u) => s + u.amountKes, 0)), isPayment: true },
             ].map((stat) => (
               <div key={stat.label} className="bg-white rounded-xl border border-[#DBDBDB] p-5">
                 <p className="text-xs text-[#737373]">{stat.label}</p>
@@ -230,11 +230,12 @@ export const CustomerDashboard: React.FC = () => {
           {myUnlocks.length === 0 ? (
             <div className="bg-white rounded-xl border border-[#DBDBDB] p-10 text-center space-y-3">
               <p className="text-sm text-[#737373]">
-                You haven&apos;t unlocked any provider contacts yet. Click WhatsApp or Call on any listing to try the{' '}
+                You haven&apos;t unlocked any provider contacts yet. Click WhatsApp or Call on any listing to
+                unlock contact details for{' '}
                 <strong className="font-mono-num font-semibold text-[#16864A]">
                   {formatKes(db.settings.contactUnlockFeeKes)}
                 </strong>{' '}
-                demo unlock.
+                via M-PESA.
               </p>
             </div>
           ) : (
@@ -249,9 +250,9 @@ export const CustomerDashboard: React.FC = () => {
                         <span className="font-semibold text-[#16864A]">{formatKes(u.amountKes)}</span>
                       </p>
                     </div>
-                    <span className="text-xs text-[#16864A] font-semibold">Unlocked (Demo)</span>
+                    <span className="text-xs text-[#16864A] font-semibold">Verified unlock</span>
                   </div>
-                  <p className="text-xs text-[#737373]">Unlocked {formatShortDate(u.unlockedAt)}. No real phone number is stored or dialled.</p>
+                  <p className="text-xs text-[#737373]">Unlocked {formatShortDate(u.unlockedAt)}. Open the secure unlock window to view contact details.</p>
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -259,7 +260,7 @@ export const CustomerDashboard: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#262626] text-white"
                     >
                       <WhatsAppIcon className="w-3.5 h-3.5" />
-                      <span>Demo WhatsApp</span>
+                      <span>Open WhatsApp details</span>
                     </button>
                     <button
                       type="button"
@@ -267,7 +268,7 @@ export const CustomerDashboard: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-[#DBDBDB] text-[#262626]"
                     >
                       <Phone className="w-3.5 h-3.5" />
-                      <span>Demo Call</span>
+                      <span>Open Call details</span>
                     </button>
                   </div>
                 </div>
@@ -293,7 +294,7 @@ export const CustomerDashboard: React.FC = () => {
               {myTxns.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-[#737373]">
-                    No demo transactions recorded yet.
+                    No payment transactions recorded yet.
                   </td>
                 </tr>
               ) : (
