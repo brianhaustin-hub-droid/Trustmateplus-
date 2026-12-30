@@ -9,8 +9,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:payments": "bun test tests/payment-core.test.mjs tests/payment-paystack.test.mjs",
-    "test:db:payments": "node scripts/db-validation/payment-validation.mjs"
+    "test:payments": "bun test tests/payment-core.test.mjs tests/payment-paystack.test.mjs tests/payment-admin.test.mjs",
+    "test:db:payments": "node scripts/db-validation/payment-validation.mjs",
+    "test:db:payment-operations": "node scripts/db-validation/payment-operations-validation.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -13,7 +13,7 @@ export interface GatewayFinalizeInput {
   gatewayStatus: string;
   gatewayResponse?: string | null;
   paidAt?: string | null;
-  source: 'webhook' | 'verify';
+  source: 'webhook' | 'verify' | 'admin_reconcile';
 }
 
 export interface FinalizeResult {

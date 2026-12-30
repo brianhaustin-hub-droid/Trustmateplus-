@@ -1,14 +1,24 @@
 // POST /functions/v1/paystack-webhook   (PUBLIC endpoint, verify_jwt = false)
-// Paystack signs the RAW body. Verify the signature (timestamped
-// Paystack-Signature or legacy x-paystack-signature) with constant-time HMAC
-// SHA-512 first, store each payload hash once (replay protection), validate
-// reference/amount/currency, then finalize through the shared transaction-safe
-// SQL function public.finalize_payment() (idempotent; one unlock only).
+// Paystack signs the RAW request body bytes. Verify the signature first:
+// - Modern `Paystack-Signature`: t=<unix>,v1=whk_<id>:<hex> (HMAC SHA-512 over
+//   "<timestamp>.<raw body>" with PAYSTACK_WEBHOOK_SECRET only).
+// - Legacy `X-Paystack-Signature` (only when the modern header is absent):
+//   HMAC SHA-512 of the raw body with PAYSTACK_SECRET_KEY.
+// Unverified deliveries are logged as safe security events and never processed.
+// Verified events are replay-protected by payload hash, validated for
+// reference/amount/currency, then finalized through the shared SQL function
+// public.finalize_payment() (idempotent; one unlock only).
 import { preflight } from '../_shared/cors.ts';
 import { errorResponse, hasEnv, json, notConfigured } from '../_shared/http.ts';
 import { adminClient } from '../_shared/supabase.ts';
 import { sha256Hex, verifyPaystackWebhook } from '../_shared/paystack.ts';
 import { finalizePaymentFromGateway } from '../_shared/payments.ts';
+import {
+  buildUnverifiedWebhookLog,
+  logUnverifiedWebhookEvent,
+  sanitizeCandidateReference,
+  sanitizeClaimedEventType,
+} from '../_shared/webhookEvents.ts';
 
 function eventGatewayStatus(eventType: string, dataStatus: string | null): string | null {
   if (eventType === 'charge.success') return 'success';
@@ -29,17 +39,36 @@ Deno.serve(async (request) => {
     return notConfigured(request, 'Paystack');
   }
 
-  // Read the RAW body before JSON parsing: the signature covers these bytes.
-  const rawBody = await request.text();
+  const admin = adminClient();
+
+  // Read the raw body BYTES before JSON parsing: the signature covers these.
+  const rawBodyBytes = new Uint8Array(await request.arrayBuffer());
+  const rawBody = new TextDecoder().decode(rawBodyBytes);
   const paystackSignature = request.headers.get('Paystack-Signature');
   const legacySignature = request.headers.get('x-paystack-signature');
 
   const verification = await verifyPaystackWebhook({
-    rawBody,
+    rawBodyBytes,
     paystackSignature,
     legacySignature,
   });
+
   if (!verification.valid) {
+    // Safe security-event logging: no raw body, full signature header, key
+    // identifier, secret or customer credentials are stored. Logging failure
+    // never changes the 401 response and never processes the event.
+    try {
+      const payloadSha = await sha256Hex(rawBodyBytes);
+      const entry = buildUnverifiedWebhookLog({
+        rawBody,
+        payloadSha256: payloadSha,
+        scheme: verification.scheme,
+        reason: verification.reason,
+      });
+      await logUnverifiedWebhookEvent(admin, entry);
+    } catch {
+      // Ignore diagnostic logging errors on rejected requests.
+    }
     return errorResponse(
       request,
       401,
@@ -66,23 +95,25 @@ Deno.serve(async (request) => {
     return errorResponse(request, 400, 'INVALID_BODY', 'Webhook body is not valid JSON.');
   }
 
-  const eventType = String(event.event ?? 'unknown');
-  const reference = event.data?.reference ? String(event.data.reference) : null;
-  const payloadSha = await sha256Hex(rawBody);
-  const admin = adminClient();
+  const eventType = sanitizeClaimedEventType(event.event);
+  const reference = sanitizeCandidateReference(event.data?.reference);
+  const payloadSha = await sha256Hex(rawBodyBytes);
 
-  // Replay protection: unique payload_sha256. Duplicate deliveries return 200.
+  // Verified event path. Replay protection: unique payload_sha256. Duplicate
+  // deliveries return 200 and increment the duplicate counter.
   const { data: inserted, error: eventError } = await admin
     .from('paystack_webhook_events')
     .insert({
       event_type: eventType,
       payload_sha256: payloadSha,
-      signature: paystackSignature ?? legacySignature ?? null,
+      signature: null,
       signature_scheme: verification.scheme,
       signature_timestamp:
         verification.timestamp != null
           ? new Date(verification.timestamp * 1000).toISOString()
           : null,
+      signature_verified: true,
+      verification_result: 'verified',
       status: 'received',
       paystack_reference: reference,
     })
@@ -92,10 +123,17 @@ Deno.serve(async (request) => {
   if (eventError || !inserted) {
     const { data: existing } = await admin
       .from('paystack_webhook_events')
-      .select('id')
+      .select('id, duplicate_count')
       .eq('payload_sha256', payloadSha)
       .maybeSingle();
-    if (existing) return json(request, { ok: true, data: { duplicate: true } });
+    if (existing) {
+      const nextCount = Number(existing.duplicate_count ?? 0) + 1;
+      await admin
+        .from('paystack_webhook_events')
+        .update({ duplicate_count: nextCount, last_duplicate_at: new Date().toISOString() })
+        .eq('id', existing.id);
+      return json(request, { ok: true, data: { duplicate: true, duplicateCount: nextCount } });
+    }
     return errorResponse(request, 500, 'DB_ERROR', 'Could not record the webhook event.');
   }
 

@@ -57,20 +57,15 @@ function paystackSecret(): string {
   return key;
 }
 
-/** Secrets accepted for webhook HMAC verification (server-side only). */
-export function webhookSecretCandidates(): string[] {
-  const out: string[] = [];
-  const webhookSecret = envGet('PAYSTACK_WEBHOOK_SECRET');
-  const secretKey = envGet('PAYSTACK_SECRET_KEY');
-  if (webhookSecret) out.push(webhookSecret);
-  if (secretKey && !out.includes(secretKey)) out.push(secretKey);
-  return out;
-}
-
+/**
+ * Timestamp tolerance for `Paystack-Signature`. Documented default is 300
+ * seconds. The environment override is clamped so a bad value can never widen
+ * the window beyond the documented 300 seconds.
+ */
 export function webhookToleranceSeconds(): number {
   const raw = Number(envGet('PAYSTACK_WEBHOOK_TOLERANCE_SECONDS') ?? DEFAULT_WEBHOOK_TOLERANCE_SECONDS);
   if (!Number.isFinite(raw) || raw < 1) return DEFAULT_WEBHOOK_TOLERANCE_SECONDS;
-  return Math.min(Math.floor(raw), 3600);
+  return Math.min(Math.floor(raw), DEFAULT_WEBHOOK_TOLERANCE_SECONDS);
 }
 
 /**
@@ -135,23 +130,28 @@ export async function verifyPaystackTransaction(reference: string): Promise<Pays
   }
 }
 
-export async function hmacSha512Hex(secret: string, message: string): Promise<string> {
-  const encoder = new TextEncoder();
+const textEncoder = new TextEncoder();
+
+/** HMAC-SHA512 hex over the exact message bytes (string is UTF-8 encoded). */
+export async function hmacSha512Hex(secret: string, message: string | Uint8Array): Promise<string> {
+  const messageBytes = typeof message === 'string' ? textEncoder.encode(message) : message;
   const key = await crypto.subtle.importKey(
     'raw',
-    encoder.encode(secret),
+    textEncoder.encode(secret),
     { name: 'HMAC', hash: 'SHA-512' },
     false,
     ['sign']
   );
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(message)));
+  // Copy into a plain ArrayBuffer view for strict DOM/Deno BufferSource types.
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, messageBytes as unknown as BufferSource));
   return Array.from(mac)
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('');
 }
 
-export async function sha256Hex(input: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+export async function sha256Hex(input: string | Uint8Array): Promise<string> {
+  const bytes = typeof input === 'string' ? textEncoder.encode(input) : input;
+  const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as BufferSource);
   return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('');
@@ -167,30 +167,37 @@ export function timingSafeEqualString(a: string, b: string): boolean {
 
 const HEX_64 = /^[0-9a-f]{64}$/;
 const HEX_128 = /^[0-9a-f]{128}$/;
+const KEY_ID = /^whk_[A-Za-z0-9_-]{1,128}$/;
+
+export interface ParsedSignatureValue {
+  /** Key identifier from the `whk_...` prefix before the first colon. */
+  keyId: string;
+  /** Lowercase 128-character hexadecimal HMAC-SHA512 signature. */
+  signature: string;
+}
 
 export interface ParsedSignatureHeader {
-  timestamp: number | null;
-  signatures: string[];
+  timestamp: number;
+  signatures: ParsedSignatureValue[];
 }
 
 /**
- * Parses the timestamped `Paystack-Signature` header. Supported documented
- * shapes (comma or semicolon separated key=value pairs):
- *   Paystack-Signature: t=1700000000,v1=<hex>
- *   Paystack-Signature: t=1700000000,s=<hex>
- * The timestamp may be Unix seconds or milliseconds.
+ * Parses Paystack's modern `Paystack-Signature` header:
+ *   t=<unix-seconds>,v1=whk_<key-id>:<hex-hmac-sha512>[,v1=whk_<key-id>:<hex>...]
+ *
+ * - Timestamp is required. Unix seconds and milliseconds are accepted.
+ * - Every `v1` value must be `<whk_key_id>:<128 hex chars>`. Values are split
+ *   at the first colon. Multiple `v1` values support secret rotation.
+ * - Any malformed `v1` value rejects the whole header.
  */
 export function parsePaystackSignatureHeader(header: string | null): ParsedSignatureHeader | null {
   if (!header) return null;
   const text = header.trim();
   if (!text) return null;
 
-  if (/^[0-9a-fA-F]+$/.test(text) && text.length === 128) {
-    return { timestamp: null, signatures: [text.toLowerCase()] };
-  }
-
   let timestamp: number | null = null;
-  const signatures: string[] = [];
+  const signatures: ParsedSignatureValue[] = [];
+
   for (const part of text.split(/[;,]/)) {
     const piece = part.trim();
     if (!piece) continue;
@@ -198,26 +205,38 @@ export function parsePaystackSignatureHeader(header: string | null): ParsedSigna
     if (eq <= 0) continue;
     const key = piece.slice(0, eq).trim().toLowerCase();
     const value = piece.slice(eq + 1).trim();
-    if (key === 't' || key === 'timestamp') {
+
+    if (key === 't') {
+      if (!/^\d+$/.test(value)) return null;
       const num = Number(value);
-      if (Number.isFinite(num) && num > 0) {
-        timestamp = num > 1e12 ? Math.floor(num / 1000) : Math.floor(num);
-      }
-    } else if (key === 'v1' || key === 's' || key === 'sig' || key === 'signature') {
-      const lower = value.toLowerCase();
-      if (/^[0-9a-f]+$/.test(lower)) signatures.push(lower);
+      if (!Number.isFinite(num) || num <= 0) return null;
+      timestamp = num > 1e12 ? Math.floor(num / 1000) : Math.floor(num);
+    } else if (key === 'v1') {
+      const colon = value.indexOf(':');
+      if (colon <= 0 || colon === value.length - 1) return null;
+      const keyId = value.slice(0, colon).trim();
+      const signature = value.slice(colon + 1).trim().toLowerCase();
+      if (!KEY_ID.test(keyId)) return null;
+      if (!HEX_128.test(signature)) return null;
+      signatures.push({ keyId, signature });
     }
   }
-  if (timestamp === null && signatures.length === 0) return null;
+
+  if (timestamp === null || signatures.length === 0) return null;
   return { timestamp, signatures };
 }
 
 export interface WebhookVerifyInput {
-  rawBody: string;
+  /** Raw body as text. Prefer rawBodyBytes when available. */
+  rawBody?: string;
+  /** Exact raw request body bytes, read before JSON parsing. */
+  rawBodyBytes?: Uint8Array;
   paystackSignature?: string | null;
   legacySignature?: string | null;
-  /** Override for tests. Defaults to server environment secrets. */
-  secrets?: string[];
+  /** PAYSTACK_WEBHOOK_SECRET ("whsec_..."). Required for modern signatures. */
+  webhookSecret?: string | null;
+  /** PAYSTACK_SECRET_KEY ("sk_..."). Required only for legacy signatures. */
+  paystackSecretKey?: string | null;
   toleranceSeconds?: number;
   nowSeconds?: number;
 }
@@ -229,81 +248,104 @@ export interface WebhookVerifyResult {
   timestamp?: number | null;
 }
 
-async function matchesAnySecret(
-  message: string,
-  candidateSignatures: string[],
-  secrets: string[]
-): Promise<boolean> {
-  const normalized = candidateSignatures
-    .map((s) => s.trim().toLowerCase())
-    .filter((s) => HEX_128.test(s));
-  if (normalized.length === 0) return false;
-  for (const secret of secrets) {
-    const expected = await hmacSha512Hex(secret, message);
-    for (const candidate of normalized) {
-      if (timingSafeEqualString(expected, candidate)) return true;
-    }
-  }
-  return false;
+function envSecret(name: string): string | null {
+  const value = envGet(name);
+  return value && value.trim() ? value.trim() : null;
+}
+
+function joinTimestampMessage(timestamp: number, rawBodyBytes: Uint8Array): Uint8Array {
+  const prefix = textEncoder.encode(`${timestamp}.`);
+  const out = new Uint8Array(prefix.length + rawBodyBytes.length);
+  out.set(prefix, 0);
+  out.set(rawBodyBytes, prefix.length);
+  return out;
 }
 
 /**
- * Verifies a Paystack webhook.
- * - Timestamped `Paystack-Signature` header: validates the timestamp tolerance
- *   and HMAC SHA-512 (constant time). Rejects stale or future timestamps.
- * - Legacy `x-paystack-signature` header: HMAC SHA-512 of the raw body.
- * Raw body bytes are signed; never re-serialize JSON before verification.
+ * Verifies a Paystack webhook using the exact raw body bytes.
+ *
+ * Modern `Paystack-Signature` (when this header is present):
+ * - Requires PAYSTACK_WEBHOOK_SECRET. Never falls back to PAYSTACK_SECRET_KEY
+ *   or to the legacy header.
+ * - Rejects timestamps outside the tolerance (default 300 seconds).
+ * - Verifies HMAC-SHA512 over `<timestamp>.<raw body bytes>` using the full
+ *   `whsec_...` secret, in constant time, against every `v1` signature.
+ *
+ * Legacy `X-Paystack-Signature` (only when the modern header is absent):
+ * - Verifies HMAC-SHA512 of the raw body using PAYSTACK_SECRET_KEY.
+ *
+ * A request with no signature header is always rejected.
  */
 export async function verifyPaystackWebhook(input: WebhookVerifyInput): Promise<WebhookVerifyResult> {
-  const secrets = (input.secrets ?? webhookSecretCandidates()).filter(Boolean);
-  if (secrets.length === 0) return { valid: false, scheme: null, reason: 'not_configured' };
+  const rawBytes = input.rawBodyBytes ?? textEncoder.encode(input.rawBody ?? '');
+  const modernHeader = input.paystackSignature?.trim() ?? '';
 
-  const paystackHeader = input.paystackSignature?.trim() ?? '';
-  if (paystackHeader) {
-    const parsed = parsePaystackSignatureHeader(paystackHeader);
-    if (!parsed) return { valid: false, scheme: 'timestamped', reason: 'malformed_signature' };
-
-    if (parsed.timestamp !== null) {
-      const tolerance = input.toleranceSeconds ?? webhookToleranceSeconds();
-      const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
-      if (Math.abs(now - parsed.timestamp) > tolerance) {
-        return { valid: false, scheme: 'timestamped', reason: 'timestamp_out_of_tolerance', timestamp: parsed.timestamp };
-      }
-      if (parsed.signatures.length === 0) {
-        return { valid: false, scheme: 'timestamped', reason: 'malformed_signature', timestamp: parsed.timestamp };
-      }
-      const candidates = [
-        `${parsed.timestamp}.${input.rawBody}`,
-        input.rawBody,
-        `${parsed.timestamp}${input.rawBody}`,
-      ];
-      for (const message of candidates) {
-        if (await matchesAnySecret(message, parsed.signatures, secrets)) {
-          return { valid: true, scheme: 'timestamped', timestamp: parsed.timestamp };
-        }
-      }
-      return { valid: false, scheme: 'timestamped', reason: 'signature_mismatch', timestamp: parsed.timestamp };
+  if (modernHeader) {
+    const webhookSecret = input.webhookSecret !== undefined
+      ? (input.webhookSecret?.trim() || null)
+      : envSecret('PAYSTACK_WEBHOOK_SECRET');
+    if (!webhookSecret) {
+      return { valid: false, scheme: 'timestamped', reason: 'not_configured' };
     }
 
-    if (parsed.signatures.length > 0) {
-      if (await matchesAnySecret(input.rawBody, parsed.signatures, secrets)) {
-        return { valid: true, scheme: 'legacy', timestamp: null };
-      }
-      return { valid: false, scheme: 'legacy', reason: 'signature_mismatch', timestamp: null };
+    const parsed = parsePaystackSignatureHeader(modernHeader);
+    if (!parsed) {
+      return { valid: false, scheme: 'timestamped', reason: 'malformed_signature' };
     }
-    return { valid: false, scheme: 'timestamped', reason: 'malformed_signature' };
+
+    const tolerance = Math.min(
+      input.toleranceSeconds ?? webhookToleranceSeconds(),
+      DEFAULT_WEBHOOK_TOLERANCE_SECONDS
+    );
+    const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
+    if (Math.abs(now - parsed.timestamp) > tolerance) {
+      return {
+        valid: false,
+        scheme: 'timestamped',
+        reason: 'timestamp_out_of_tolerance',
+        timestamp: parsed.timestamp,
+      };
+    }
+
+    const message = joinTimestampMessage(parsed.timestamp, rawBytes);
+    const expected = await hmacSha512Hex(webhookSecret, message);
+    let matched = false;
+    for (const candidate of parsed.signatures) {
+      if (timingSafeEqualString(expected, candidate.signature)) {
+        matched = true;
+      }
+    }
+    if (matched) {
+      return { valid: true, scheme: 'timestamped', timestamp: parsed.timestamp };
+    }
+    return {
+      valid: false,
+      scheme: 'timestamped',
+      reason: 'signature_mismatch',
+      timestamp: parsed.timestamp,
+    };
   }
 
   const legacy = input.legacySignature?.trim().toLowerCase() ?? '';
-  if (legacy) {
-    if (!HEX_128.test(legacy)) return { valid: false, scheme: 'legacy', reason: 'malformed_signature' };
-    if (await matchesAnySecret(input.rawBody, [legacy], secrets)) {
-      return { valid: true, scheme: 'legacy', timestamp: null };
-    }
-    return { valid: false, scheme: 'legacy', reason: 'signature_mismatch' };
+  if (!legacy) {
+    return { valid: false, scheme: null, reason: 'missing_signature' };
   }
 
-  return { valid: false, scheme: null, reason: 'missing_signature' };
+  const secretKey = input.paystackSecretKey !== undefined
+    ? (input.paystackSecretKey?.trim() || null)
+    : envSecret('PAYSTACK_SECRET_KEY');
+  if (!secretKey) {
+    return { valid: false, scheme: 'legacy', reason: 'not_configured' };
+  }
+  if (!HEX_128.test(legacy)) {
+    return { valid: false, scheme: 'legacy', reason: 'malformed_signature' };
+  }
+
+  const expected = await hmacSha512Hex(secretKey, rawBytes);
+  if (timingSafeEqualString(expected, legacy)) {
+    return { valid: true, scheme: 'legacy', timestamp: null };
+  }
+  return { valid: false, scheme: 'legacy', reason: 'signature_mismatch' };
 }
 
 /** Legacy wrapper kept for older callers/tests. */

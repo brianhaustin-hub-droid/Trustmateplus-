@@ -5,6 +5,17 @@
 import { preflight } from '../_shared/cors.ts';
 import { clientIp, errorResponse, hasEnv, json, notConfigured } from '../_shared/http.ts';
 import { adminClient, requireAdmin, writeAuditLog } from '../_shared/supabase.ts';
+import { verifyPaystackTransaction } from '../_shared/paystack.ts';
+import { finalizePaymentFromGateway } from '../_shared/payments.ts';
+import {
+  isAdminRoles,
+  parseAuditFilters,
+  parsePaymentFilters,
+  parseUnlockFilters,
+  parseWebhookFilters,
+  stripForbiddenAdminKeys,
+} from '../_shared/paymentAdmin.ts';
+import { planPaymentReconciliation } from '../_shared/paymentReconcile.ts';
 import {
   firstDisplayName,
   isUuid,
@@ -87,7 +98,9 @@ Deno.serve(async (request) => {
 
   const admin = adminClient();
   const caller = await requireAdmin(request, admin);
-  if (!caller) return errorResponse(request, 403, 'FORBIDDEN', 'Administrator access required.');
+  if (!caller || !isAdminRoles(caller.roles)) {
+    return errorResponse(request, 403, 'FORBIDDEN', 'Administrator access required.');
+  }
 
   const body = await request.json().catch(() => null) as {
     action?: string;
@@ -109,6 +122,45 @@ Deno.serve(async (request) => {
       ban_duration: banned ? BAN_DURATION : 'none',
     });
     return !error;
+  };
+
+  // Safe payment control state. Never returns secret values, only booleans.
+  const paymentSettingsPayload = async () => {
+    const { data, error } = await admin
+      .from('platform_settings')
+      .select('live_checkout_enabled, contact_unlock_fee_kes, live_checkout_note, updated_at, updated_by')
+      .eq('id', true)
+      .maybeSingle();
+    if (error || !data) return null;
+    const paystackSecretConfigured = hasEnv('PAYSTACK_SECRET_KEY');
+    const webhookSecretConfigured = hasEnv('PAYSTACK_WEBHOOK_SECRET');
+    const missingSecrets: string[] = [];
+    if (!paystackSecretConfigured) missingSecrets.push('PAYSTACK_SECRET_KEY');
+    if (!webhookSecretConfigured) missingSecrets.push('PAYSTACK_WEBHOOK_SECRET');
+    const configured = missingSecrets.length === 0;
+    const checkoutEnabled = data.live_checkout_enabled === true;
+    const status = !configured ? 'blocked' : checkoutEnabled ? 'enabled' : 'disabled';
+    let webhookUrl: string | null = null;
+    try {
+      const supabaseUrl = Deno.env.get('SUPABASE_URL');
+      if (supabaseUrl) webhookUrl = `${new URL(supabaseUrl).origin}/functions/v1/paystack-webhook`;
+    } catch {
+      webhookUrl = null;
+    }
+    return {
+      checkoutEnabled,
+      status,
+      paystackSecretConfigured,
+      webhookSecretConfigured,
+      missingSecrets,
+      feeKes: Number(data.contact_unlock_fee_kes ?? 0),
+      feeMinor: Number(data.contact_unlock_fee_kes ?? 0) * 100,
+      currency: 'KES',
+      checkoutNote: data.live_checkout_note ?? null,
+      webhookUrl,
+      updatedAt: data.updated_at ?? null,
+      updatedBy: data.updated_by ?? null,
+    };
   };
 
   switch (body.action) {
@@ -1832,6 +1884,256 @@ Deno.serve(async (request) => {
       const { data, error } = await admin.from('locations').update({ is_active: next }).eq('id', locationId).select('*').single();
       if (error || !data) return errorResponse(request, 500, 'DB_ERROR', 'Could not toggle location.');
       return json(request, { ok: true, data });
+    }
+
+    case 'list_payment_transactions': {
+      const filters = parsePaymentFilters(payload);
+      const { data, error } = await admin.rpc('admin_list_payment_transactions', {
+        p_search: filters.search,
+        p_status: filters.status,
+        p_from: filters.dateFrom,
+        p_to: filters.dateTo,
+        p_limit: filters.limit,
+        p_offset: filters.offset,
+      });
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not list payment transactions.');
+      const result = (data ?? { total: 0, items: [] }) as { total?: number; items?: unknown[] };
+      return json(request, {
+        ok: true,
+        data: {
+          total: Number(result.total ?? 0),
+          page: filters.page,
+          pageSize: filters.pageSize,
+          items: stripForbiddenAdminKeys(result.items ?? []),
+        },
+      });
+    }
+
+    case 'list_webhook_events': {
+      const filters = parseWebhookFilters(payload);
+      const { data, error } = await admin.rpc('admin_list_webhook_events', {
+        p_search: filters.search,
+        p_status: filters.status,
+        p_verified: filters.verified,
+        p_limit: filters.limit,
+        p_offset: filters.offset,
+      });
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not list webhook events.');
+      const result = (data ?? { total: 0, items: [] }) as { total?: number; items?: unknown[] };
+      return json(request, {
+        ok: true,
+        data: {
+          total: Number(result.total ?? 0),
+          page: filters.page,
+          pageSize: filters.pageSize,
+          items: stripForbiddenAdminKeys(result.items ?? []),
+        },
+      });
+    }
+
+    case 'list_contact_unlocks': {
+      const filters = parseUnlockFilters(payload);
+      const { data, error } = await admin.rpc('admin_list_contact_unlocks', {
+        p_search: filters.search,
+        p_limit: filters.limit,
+        p_offset: filters.offset,
+      });
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not list contact unlocks.');
+      const result = (data ?? { total: 0, items: [] }) as { total?: number; items?: unknown[] };
+      return json(request, {
+        ok: true,
+        data: {
+          total: Number(result.total ?? 0),
+          page: filters.page,
+          pageSize: filters.pageSize,
+          items: stripForbiddenAdminKeys(result.items ?? []),
+        },
+      });
+    }
+
+    case 'list_payment_audit_logs': {
+      const filters = parseAuditFilters(payload);
+      const { data, error } = await admin.rpc('admin_list_payment_audit_logs', {
+        p_search: filters.search,
+        p_action: filters.action,
+        p_limit: filters.limit,
+        p_offset: filters.offset,
+      });
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not list payment audit logs.');
+      const result = (data ?? { total: 0, items: [] }) as { total?: number; items?: unknown[] };
+      return json(request, {
+        ok: true,
+        data: {
+          total: Number(result.total ?? 0),
+          page: filters.page,
+          pageSize: filters.pageSize,
+          items: stripForbiddenAdminKeys(result.items ?? []),
+        },
+      });
+    }
+
+    case 'get_payment_summary': {
+      const { data, error } = await admin.rpc('admin_payment_summary');
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not load the payment summary.');
+      return json(request, { ok: true, data: stripForbiddenAdminKeys(data ?? {}) });
+    }
+
+    case 'get_payment_settings': {
+      const settings = await paymentSettingsPayload();
+      if (!settings) return errorResponse(request, 500, 'DB_ERROR', 'Could not load payment settings.');
+      return json(request, { ok: true, data: settings });
+    }
+
+    case 'set_payment_checkout_enabled': {
+      if (typeof payload.enabled !== 'boolean') {
+        return errorResponse(request, 400, 'INVALID_BODY', 'enabled must be true or false.');
+      }
+      const enabled = payload.enabled;
+      const note = cleanText(payload.reason, 500);
+      const { data: before, error: beforeError } = await admin
+        .from('platform_settings')
+        .select('live_checkout_enabled, live_checkout_note')
+        .eq('id', true)
+        .maybeSingle();
+      if (beforeError || !before) {
+        return errorResponse(request, 500, 'DB_ERROR', 'Could not load payment settings.');
+      }
+      const { error } = await admin
+        .from('platform_settings')
+        .update({
+          live_checkout_enabled: enabled,
+          live_checkout_note: note || null,
+          updated_by: caller.user.id,
+        })
+        .eq('id', true);
+      if (error) return errorResponse(request, 500, 'DB_ERROR', 'Could not update the payment switch.');
+      await writeAuditLog(admin, {
+        actorUserId: caller.user.id,
+        action: 'payment_settings.checkout_changed',
+        entityType: 'payment_settings',
+        entityId: 'singleton',
+        before: { live_checkout_enabled: before.live_checkout_enabled },
+        after: { live_checkout_enabled: enabled, note: note || null },
+        reason: note || (enabled ? 'Live checkout enabled by administrator.' : 'Live checkout disabled by administrator.'),
+        ip,
+        userAgent,
+      });
+      const settings = await paymentSettingsPayload();
+      if (!settings) return errorResponse(request, 500, 'DB_ERROR', 'Could not load payment settings.');
+      return json(request, { ok: true, data: settings });
+    }
+
+    case 'reconcile_payment': {
+      const paymentId = cleanText(payload.paymentId, 64);
+      const referenceInput = cleanText(payload.reference, 120);
+      if (!paymentId && !referenceInput) {
+        return errorResponse(request, 400, 'INVALID_BODY', 'paymentId or reference is required.');
+      }
+      if (paymentId && !isUuid(paymentId)) {
+        return errorResponse(request, 400, 'INVALID_BODY', 'paymentId must be a valid payment id.');
+      }
+      const { data: payment, error: paymentError } = paymentId
+        ? await admin
+            .from('payments')
+            .select('id, reference, status, amount_minor, currency, expires_at, verified_at, paystack_reference, reversed_at')
+            .eq('id', paymentId)
+            .maybeSingle()
+        : await admin
+            .from('payments')
+            .select('id, reference, status, amount_minor, currency, expires_at, verified_at, paystack_reference, reversed_at')
+            .eq('reference', referenceInput)
+            .maybeSingle();
+      if (paymentError) return errorResponse(request, 500, 'DB_ERROR', 'Could not load the payment.');
+      if (!payment) return errorResponse(request, 404, 'NOT_FOUND', 'Payment not found.');
+
+      const auditReconcile = async (outcome: string, extra: Record<string, unknown> = {}) => {
+        await writeAuditLog(admin, {
+          actorUserId: caller.user.id,
+          action: 'payment.reconcile',
+          entityType: 'payment',
+          entityId: payment.id as string,
+          before: {
+            status: payment.status,
+            verified_at: payment.verified_at,
+            paystack_reference: payment.paystack_reference,
+          },
+          after: { reference: payment.reference, outcome, ...extra },
+          reason: 'Server-side Paystack verification from admin dashboard.',
+          ip,
+          userAgent,
+        });
+      };
+
+      if (!hasEnv('PAYSTACK_SECRET_KEY')) {
+        await auditReconcile('not_configured');
+        return errorResponse(request, 503, 'PAYSTACK_NOT_CONFIGURED', 'Paystack is not configured.');
+      }
+
+      const verified = await verifyPaystackTransaction(String(payment.reference));
+      if (!verified.status || !verified.data) {
+        await auditReconcile('gateway_unavailable', { message: verified.message ?? null });
+        return errorResponse(
+          request,
+          502,
+          'PAYSTACK_UNAVAILABLE',
+          verified.message || 'Could not verify the payment with Paystack.'
+        );
+      }
+
+      const tx = verified.data;
+      const plan = planPaymentReconciliation(payment, tx, Date.now());
+      let finalizeResult = null;
+      if (plan.action === 'finalize') {
+        finalizeResult = await finalizePaymentFromGateway(admin, {
+          reference: String(payment.reference),
+          paystackReference: plan.paystackReference,
+          amountMinor: plan.amountMinor,
+          currency: plan.currency,
+          gatewayStatus: plan.gatewayStatus,
+          gatewayResponse: plan.gatewayResponse,
+          paidAt: plan.paidAt,
+          source: 'admin_reconcile',
+        });
+        if (finalizeResult.result === 'error') {
+          await auditReconcile('finalize_error', {
+            gateway_status: tx.status ?? null,
+            message: finalizeResult.error ?? 'finalization error',
+          });
+          return errorResponse(request, 500, 'FINALIZE_ERROR', 'Could not finalize the payment.');
+        }
+      }
+
+      const { data: fresh } = await admin
+        .from('payments')
+        .select('id, reference, status, verified_at, reversed_at, amount_minor, currency')
+        .eq('id', payment.id)
+        .maybeSingle();
+      const afterStatus = String(fresh?.status ?? payment.status);
+      const unlockCreated = finalizeResult?.unlock_created === true;
+      await auditReconcile(plan.outcome, {
+        gateway_status: tx.status ?? null,
+        gateway_reference: tx.reference ?? null,
+        finalize_result: finalizeResult?.result ?? null,
+        status_after: afterStatus,
+        unlock_created: unlockCreated,
+        message: plan.reason,
+      });
+
+      return json(request, {
+        ok: true,
+        data: {
+          paymentId: payment.id,
+          reference: payment.reference,
+          beforeStatus: payment.status,
+          status: afterStatus,
+          outcome: plan.outcome,
+          message: plan.reason,
+          gatewayStatus: tx.status ?? null,
+          finalizeResult: finalizeResult?.result ?? null,
+          unlockCreated,
+          verified: afterStatus === 'successful',
+        },
+      });
     }
 
     default:

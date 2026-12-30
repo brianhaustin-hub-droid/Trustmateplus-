@@ -207,6 +207,12 @@ export function clearStoredUnlockToken(reference: string): void {
 
 function mapServiceErrorCode(code: string): string {
   if (code === 'SERVICE_NOT_CONFIGURED') return PAYMENT_UNAVAILABLE_MESSAGE;
+  if (code === 'CHECKOUT_DISABLED') {
+    return 'M-PESA checkout is temporarily paused. Existing payments can still be verified and unlocked.';
+  }
+  if (code === 'PAYMENT_CONFIGURATION_INCOMPLETE') {
+    return 'M-PESA checkout is not available yet. Secure payment configuration is incomplete.';
+  }
   return code;
 }
 
