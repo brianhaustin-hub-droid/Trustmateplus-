@@ -165,7 +165,6 @@ export function timingSafeEqualString(a: string, b: string): boolean {
   return diff === 0;
 }
 
-const HEX_64 = /^[0-9a-f]{64}$/;
 const HEX_128 = /^[0-9a-f]{128}$/;
 const KEY_ID = /^whk_[A-Za-z0-9_-]{1,128}$/;
 
@@ -347,14 +346,3 @@ export async function verifyPaystackWebhook(input: WebhookVerifyInput): Promise<
   }
   return { valid: false, scheme: 'legacy', reason: 'signature_mismatch' };
 }
-
-/** Legacy wrapper kept for older callers/tests. */
-export async function verifyPaystackWebhookSignature(
-  rawBody: string,
-  signatureHeader: string | null
-): Promise<boolean> {
-  const result = await verifyPaystackWebhook({ rawBody, legacySignature: signatureHeader });
-  return result.valid;
-}
-
-export { HEX_64 };
