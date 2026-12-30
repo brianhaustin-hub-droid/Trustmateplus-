@@ -488,7 +488,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({ provid
                   <strong className="font-mono-num text-[#16864A]">
                     {formatKes(db.settings.contactUnlockFeeKes)}
                   </strong>
-                  . Payment is simulated in this demo prototype (planned: M-Pesa via Paystack).
+                  . Pay securely with M-PESA via Paystack. Contact details are released only after the
+                  server confirms your payment.
                 </p>
               )}
 

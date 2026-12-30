@@ -17,7 +17,7 @@ export function corsHeaders(request: Request): Record<string, string> {
   const allowed = allowedOrigins();
   const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-guest-session',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-guest-session, x-unlock-token',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin',
   };

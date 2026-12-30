@@ -276,7 +276,7 @@ export interface PaymentTransaction {
   providerName: string;
   type: PaymentType;
   amountKes: number;
-  provider: 'paystack_mpesa_demo';
+  provider: 'paystack_mpesa';
   reference: string;
   status: PaymentStatus;
   description: string;
@@ -465,6 +465,10 @@ export interface StorageSettings {
   quotaGb: number;
   /** Usage warning thresholds as percentages of the quota. */
   warningThresholdsPercent: number[];
+  /** Admin-only switch for trying external catalogue adapters in the video section. */
+  externalVideoTestingEnabled?: boolean;
+  /** Keep third-party catalogue content hidden from the public video section. */
+  showExternalCatalogueInVideoSection?: boolean;
   usage: StorageUsageSummary;
   services: HostingServiceInfo[];
 }
